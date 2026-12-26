@@ -1,0 +1,701 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import Graph from 'graphology';
+import Sigma from 'sigma';
+import { Maximize2, Minus, Plus } from 'lucide-react';
+import {
+  EDGE_COLORS,
+  NODE_COLORS,
+  PERSON_KIND_COLORS,
+  type GraphEdgeDTO,
+  type GraphNodeDTO,
+  type RecommendationItemDTO,
+} from '@discogs-graph/shared';
+import type { LayoutWorkerInput, LayoutWorkerOutput } from '../workers/layout.worker';
+
+interface GraphCanvasProps {
+  nodes: GraphNodeDTO[];
+  edges: GraphEdgeDTO[];
+  selectedNodeId: string | null;
+  showAllNodes: boolean;
+  labelSize: number;
+  labelWeight: string;
+  recommendations: RecommendationItemDTO[];
+  showRecommendations: boolean;
+  onSelectNode: (id: string | null) => void;
+  focusRequest: { nodeId: string; seq: number } | null;
+}
+
+interface DashedOverlaySegment {
+  key: string;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
+function getNodeColor(n: GraphNodeDTO): string {
+  if (n.type === 'person' && n.personKind) {
+    return PERSON_KIND_COLORS[n.personKind];
+  }
+  return NODE_COLORS[n.type];
+}
+
+function getNodeSize(n: GraphNodeDTO): number {
+  if (n.type === 'recommendation') return 11;
+  if (n.type === 'work') return Math.min(8, 3.2 + Math.log2(1 + (n.ownedCount ?? 1)) * 1.6);
+  if (n.type === 'decade') return Math.min(20, 7 + Math.log2(1 + n.weight) * 2.2);
+  return Math.min(18, 4.2 + Math.log2(1 + n.weight) * 2.4);
+}
+
+/** 初期座標を決定論的な円環・黄金角配置にする（ForceAtlas2収束が速い） */
+function seedInitialPosition(idx: number, total: number, type: GraphNodeDTO['type']): { x: number; y: number } {
+  const goldenAngle = 2.399963229728653;
+  const r =
+    type === 'decade'
+      ? 120
+      : type === 'style'
+        ? 180
+        : type === 'person'
+          ? 240 + Math.sqrt(idx + 1) * 14
+          : type === 'label'
+            ? 280 + Math.sqrt(idx + 1) * 12
+            : 320 + Math.sqrt(idx + 1) * 16;
+  const angle = idx * goldenAngle + (idx / Math.max(1, total)) * 0.5;
+  return { x: Math.cos(angle) * r, y: Math.sin(angle) * r };
+}
+
+/** ズームアウト時でもハブ同士の関係が綺麗に見えるよう、work経由の共起エッジを派生生成 */
+function buildDerivedHubEdges(nodes: GraphNodeDTO[], edges: GraphEdgeDTO[]): GraphEdgeDTO[] {
+  const nodeById = new Map(nodes.map((n) => [n.id, n]));
+  const workNeighbors = new Map<string, string[]>();
+
+  for (const e of edges) {
+    const s = nodeById.get(e.source);
+    const t = nodeById.get(e.target);
+    if (!s || !t) continue;
+    if (s.type === 'work' && t.type !== 'work' && t.isHub) {
+      const arr = workNeighbors.get(s.id);
+      if (arr) arr.push(t.id);
+      else workNeighbors.set(s.id, [t.id]);
+    } else if (t.type === 'work' && s.type !== 'work' && s.isHub) {
+      const arr = workNeighbors.get(t.id);
+      if (arr) arr.push(s.id);
+      else workNeighbors.set(t.id, [s.id]);
+    }
+  }
+
+  const pairCount = new Map<string, number>();
+  for (const hubIds of workNeighbors.values()) {
+    const uniq = [...new Set(hubIds)].slice(0, 8);
+    for (let i = 0; i < uniq.length; i++) {
+      for (let j = i + 1; j < uniq.length; j++) {
+        const [a, b] = uniq[i] < uniq[j] ? [uniq[i], uniq[j]] : [uniq[j], uniq[i]];
+        const key = `${a}|${b}`;
+        pairCount.set(key, (pairCount.get(key) ?? 0) + 1);
+      }
+    }
+  }
+
+  // 上位ペアに絞ってヘアボール化を防止（最大 2,200 本）
+  const sorted = [...pairCount.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 2200);
+
+  return sorted.map(([key]) => {
+    const [source, target] = key.split('|');
+    return {
+      id: `hub:${key}`,
+      source,
+      target,
+      category: 'primary_artist',
+      label: 'hub_link',
+    };
+  });
+}
+
+/** ダークテーマ用のカスタムラベル描画（エッジ上でも読みやすいよう暗い縁取りを付与） */
+function drawDarkNodeLabel(
+  context: CanvasRenderingContext2D,
+  data: { x: number; y: number; size: number; label: string | null; color: string },
+  settings: { labelSize: number; labelFont: string; labelWeight: string }
+): void {
+  if (!data.label) return;
+  const size = settings.labelSize;
+  context.font = `${settings.labelWeight} ${size}px ${settings.labelFont}`;
+  context.textBaseline = 'middle';
+  const x = data.x + data.size + 4;
+  const y = data.y;
+
+  context.lineJoin = 'round';
+  context.miterLimit = 2;
+  context.strokeStyle = 'rgba(11, 14, 20, 0.94)';
+  context.lineWidth = Math.max(3.5, size * 0.28);
+  context.strokeText(data.label, x, y);
+
+  context.fillStyle = '#f8fafc';
+  context.fillText(data.label, x, y);
+}
+
+/** ダークテーマ用のカスタムホバー描画（白帯を廃止し、暗いピル＋発光リング＋高コントラスト文字に） */
+function drawDarkNodeHover(
+  context: CanvasRenderingContext2D,
+  data: { x: number; y: number; size: number; label: string | null; color: string },
+  settings: { labelSize: number; labelFont: string; labelWeight: string }
+): void {
+  const size = settings.labelSize;
+  const hoverWeight = settings.labelWeight === '800' ? '800' : '600';
+  const font = `${hoverWeight} ${size + 1}px ${settings.labelFont}`;
+  context.font = font;
+
+  // 発光する外枠リング
+  context.save();
+  context.beginPath();
+  context.arc(data.x, data.y, data.size + 4.5, 0, Math.PI * 2);
+  context.fillStyle = 'rgba(11, 14, 20, 0.9)';
+  context.fill();
+  context.lineWidth = 2.5;
+  context.strokeStyle = data.color;
+  context.shadowColor = data.color;
+  context.shadowBlur = 12;
+  context.stroke();
+  context.restore();
+
+  // ノード本体を描き直して輪郭をくっきりさせる
+  context.beginPath();
+  context.arc(data.x, data.y, data.size, 0, Math.PI * 2);
+  context.fillStyle = data.color;
+  context.fill();
+
+  if (!data.label) return;
+
+  const textWidth = context.measureText(data.label).width;
+  const padX = 9;
+  const padY = 5;
+  const boxH = size + padY * 2 + 2;
+  const boxW = textWidth + padX * 2;
+  const boxX = data.x + data.size + 9;
+  const boxY = data.y - boxH / 2;
+  const radius = 7;
+
+  context.save();
+  context.shadowColor = 'rgba(0, 0, 0, 0.65)';
+  context.shadowBlur = 14;
+  context.shadowOffsetY = 3;
+  context.beginPath();
+  context.roundRect(boxX, boxY, boxW, boxH, radius);
+  context.fillStyle = 'rgba(15, 20, 32, 0.96)';
+  context.fill();
+  context.restore();
+
+  context.beginPath();
+  context.roundRect(boxX, boxY, boxW, boxH, radius);
+  context.lineWidth = 1.25;
+  context.strokeStyle = data.color;
+  context.stroke();
+
+  context.font = font;
+  context.textBaseline = 'middle';
+  context.fillStyle = '#f8fafc';
+  context.fillText(data.label, boxX + padX, data.y + 0.5);
+}
+
+export function GraphCanvas({
+  nodes,
+  edges,
+  selectedNodeId,
+  showAllNodes,
+  labelSize,
+  labelWeight,
+  recommendations,
+  showRecommendations,
+  onSelectNode,
+  focusRequest,
+}: GraphCanvasProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const sigmaRef = useRef<Sigma | null>(null);
+  const graphRef = useRef<Graph | null>(null);
+  const hoveredRef = useRef<string | null>(null);
+  const selectedRef = useRef<string | null>(selectedNodeId);
+  const showAllRef = useRef(showAllNodes);
+  const labelSizeRef = useRef(labelSize);
+  const labelWeightRef = useRef(labelWeight);
+  const onSelectRef = useRef(onSelectNode);
+  const [computingLayout, setComputingLayout] = useState(false);
+  const [dashedLines, setDashedLines] = useState<DashedOverlaySegment[]>([]);
+  const [cameraZoomedIn, setCameraZoomedIn] = useState(false);
+  const cameraZoomedInRef = useRef(false);
+
+  selectedRef.current = selectedNodeId;
+  showAllRef.current = showAllNodes;
+  labelSizeRef.current = labelSize;
+  labelWeightRef.current = labelWeight;
+  onSelectRef.current = onSelectNode;
+
+  const recLinksRef = useRef<Array<{ recId: string; anchorId: string }>>([]);
+
+  // ハブ間派生エッジをメモ化
+  const derivedHubEdges = useMemo(() => buildDerivedHubEdges(nodes, edges), [nodes, edges]);
+
+  // 1. Sigma + Graphology の生成 & Web Worker ForceAtlas2 計算
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    const graph = new Graph({ multi: false, allowSelfLoops: false, type: 'undirected' });
+    graphRef.current = graph;
+
+    const hasWorks = nodes.some((n) => n.type === 'work');
+
+    nodes.forEach((n, idx) => {
+      const pos = seedInitialPosition(idx, nodes.length, n.type);
+      graph.addNode(n.id, {
+        label: n.label,
+        x: pos.x,
+        y: pos.y,
+        size: getNodeSize(n),
+        color: getNodeColor(n),
+        nodeType: n.type,
+        isHub: n.isHub,
+        weight: n.weight,
+        personKind: n.personKind,
+        baseColor: getNodeColor(n),
+      });
+    });
+
+    // 元エッジ登録
+    for (const e of edges) {
+      if (e.source !== e.target && graph.hasNode(e.source) && graph.hasNode(e.target)) {
+        if (!graph.hasEdge(e.source, e.target)) {
+          graph.addEdge(e.source, e.target, {
+            color: EDGE_COLORS[e.category] ?? 'rgba(148,163,184,0.2)',
+            size: 0.7,
+            category: e.category,
+            isDerivedHub: false,
+          });
+        }
+      }
+    }
+
+    // ズームアウト時用のハブ間派生エッジ登録
+    if (hasWorks) {
+      for (const e of derivedHubEdges) {
+        if (e.source !== e.target && graph.hasNode(e.source) && graph.hasNode(e.target)) {
+          if (!graph.hasEdge(e.source, e.target)) {
+            graph.addEdge(e.source, e.target, {
+              color: 'rgba(148, 163, 184, 0.22)',
+              size: 0.9,
+              category: 'primary_artist',
+              isDerivedHub: true,
+            });
+          }
+        }
+      }
+    }
+
+    // フォーカス状態（1〜2ホップ計算）
+    const getFocusSets = (focusId: string | null) => {
+      const hop1 = new Set<string>();
+      const hop2 = new Set<string>();
+      if (!focusId || !graph.hasNode(focusId)) return { hop1, hop2 };
+      hop1.add(focusId);
+      graph.forEachNeighbor(focusId, (nb) => {
+        hop1.add(nb);
+      });
+      // 大規模時でも高速に収まるよう2ホップは最大80ノードから制限展開
+      let expanded = 0;
+      for (const n1 of hop1) {
+        if (expanded > 80) break;
+        if (n1 === focusId) continue;
+        graph.forEachNeighbor(n1, (nb2) => {
+          if (!hop1.has(nb2)) hop2.add(nb2);
+        });
+        expanded++;
+      }
+      return { hop1, hop2 };
+    };
+
+    const renderer = new Sigma(graph, container, {
+      renderLabels: true,
+      labelColor: { color: '#f1f5f9' },
+      labelFont: 'Inter, Hiragino Kaku Gothic ProN, sans-serif',
+      labelSize: labelSizeRef.current,
+      labelWeight: labelWeightRef.current,
+      labelDensity: 0.14,
+      labelRenderedSizeThreshold: 5,
+      defaultDrawNodeLabel: drawDarkNodeLabel,
+      defaultDrawNodeHover: drawDarkNodeHover,
+      defaultEdgeColor: 'rgba(148, 163, 184, 0.2)',
+      enableEdgeEvents: false,
+      allowInvalidContainer: true,
+      zIndex: true,
+      nodeReducer: (nodeId, data) => {
+        const res = { ...data };
+        const focusId = hoveredRef.current ?? selectedRef.current;
+        const zoomedIn = cameraZoomedInRef.current;
+        const showAll = showAllRef.current;
+        const isRec = data.nodeType === 'recommendation';
+        const isWork = data.nodeType === 'work';
+        const isHub = Boolean(data.isHub);
+
+        // LOD: ズームアウトかつ全ノードOFF時はハブとおすすめ仮ノード（＋選択関連）を主役にする
+        if (!showAll && !zoomedIn && !isRec && !isHub) {
+          if (!focusId) {
+            res.hidden = true;
+            return res;
+          }
+        }
+        if (!showAll && !zoomedIn && isWork && !focusId) {
+          res.hidden = true;
+          return res;
+        }
+
+        if (focusId && graph.hasNode(focusId)) {
+          const { hop1, hop2 } = getFocusSets(focusId);
+          if (nodeId === focusId) {
+            res.highlighted = true;
+            res.zIndex = 3;
+            res.forceLabel = true;
+          } else if (hop1.has(nodeId)) {
+            res.zIndex = 2;
+            res.hidden = false;
+            res.forceLabel = graph.degree(focusId) <= 40 || isHub || isRec;
+          } else if (hop2.has(nodeId)) {
+            res.color = 'rgba(148, 163, 184, 0.35)';
+            res.label = '';
+            if (!showAll && !zoomedIn && !isHub && !isRec) res.hidden = true;
+          } else {
+            res.color = 'rgba(51, 65, 85, 0.28)';
+            res.label = '';
+            if (!showAll && !zoomedIn && !isHub && !isRec) res.hidden = true;
+          }
+        } else if (isRec) {
+          res.forceLabel = true;
+          res.zIndex = 4;
+        }
+
+        return res;
+      },
+      edgeReducer: (edgeId, data) => {
+        const res = { ...data };
+        const [source, target] = graph.extremities(edgeId);
+        const focusId = hoveredRef.current ?? selectedRef.current;
+        const showAll = showAllRef.current;
+        const zoomedIn = cameraZoomedInRef.current;
+
+        // ズームアウト時: 派生ハブエッジだけ見せる（work 軸あり & 全表示OFFのとき）
+        if (data.isDerivedHub) {
+          if (showAll || zoomedIn) {
+            res.hidden = true;
+            return res;
+          }
+          if (focusId && source !== focusId && target !== focusId) {
+            res.color = 'rgba(51, 65, 85, 0.08)';
+          } else if (focusId) {
+            res.color = 'rgba(56, 189, 248, 0.65)';
+            res.size = 1.6;
+          }
+          return res;
+        }
+
+        // 通常エッジ
+        if (!showAll && !zoomedIn && !focusId) {
+          const sType = graph.getNodeAttribute(source, 'nodeType');
+          const tType = graph.getNodeAttribute(target, 'nodeType');
+          if (sType === 'work' || tType === 'work') {
+            res.hidden = true;
+            return res;
+          }
+        }
+
+        if (focusId && graph.hasNode(focusId)) {
+          if (source === focusId || target === focusId) {
+            const cat = data.category;
+            res.color =
+              cat === 'core_production'
+                ? 'rgba(245, 158, 11, 0.92)'
+                : cat === 'label'
+                  ? 'rgba(52, 211, 153, 0.85)'
+                  : cat === 'year'
+                    ? 'rgba(251, 113, 133, 0.85)'
+                    : cat === 'style'
+                      ? 'rgba(129, 140, 248, 0.85)'
+                      : 'rgba(56, 189, 248, 0.85)';
+            res.size = 1.8;
+            res.hidden = false;
+          } else {
+            res.color = 'rgba(51, 65, 85, 0.06)';
+          }
+        }
+        return res;
+      },
+    });
+
+    sigmaRef.current = renderer;
+
+    const updateDashedOverlay = () => {
+      const links = recLinksRef.current;
+      if (links.length === 0) {
+        setDashedLines((prev) => (prev.length === 0 ? prev : []));
+        return;
+      }
+      const segments: DashedOverlaySegment[] = [];
+      for (const l of links) {
+        if (!graph.hasNode(l.recId) || !graph.hasNode(l.anchorId)) continue;
+        const p1 = renderer.graphToViewport({
+          x: graph.getNodeAttribute(l.recId, 'x') as number,
+          y: graph.getNodeAttribute(l.recId, 'y') as number,
+        });
+        const p2 = renderer.graphToViewport({
+          x: graph.getNodeAttribute(l.anchorId, 'x') as number,
+          y: graph.getNodeAttribute(l.anchorId, 'y') as number,
+        });
+        segments.push({
+          key: `${l.recId}|${l.anchorId}`,
+          x1: p1.x,
+          y1: p1.y,
+          x2: p2.x,
+          y2: p2.y,
+        });
+      }
+      setDashedLines(segments);
+    };
+
+    renderer.getCamera().on('updated', (state) => {
+      const nextZoomed = state.ratio < 0.58;
+      if (nextZoomed !== cameraZoomedInRef.current) {
+        cameraZoomedInRef.current = nextZoomed;
+        setCameraZoomedIn(nextZoomed);
+        renderer.refresh({ skipIndexation: true });
+      }
+    });
+
+    renderer.on('afterRender', updateDashedOverlay);
+
+    renderer.on('enterNode', ({ node }) => {
+      hoveredRef.current = node;
+      renderer.refresh({ skipIndexation: true });
+    });
+
+    renderer.on('leaveNode', () => {
+      hoveredRef.current = null;
+      renderer.refresh({ skipIndexation: true });
+    });
+
+    renderer.on('clickNode', ({ node }) => {
+      onSelectRef.current(node);
+    });
+
+    renderer.on('clickStage', () => {
+      onSelectRef.current(null);
+    });
+
+    // ForceAtlas2 を Web Worker で実行
+    const worker = new Worker(new URL('../workers/layout.worker.ts', import.meta.url), {
+      type: 'module',
+    });
+
+    if (nodes.length > 1) {
+      setComputingLayout(true);
+      const layoutNodes = nodes.map((n) => ({
+        id: n.id,
+        x: graph.getNodeAttribute(n.id, 'x') as number,
+        y: graph.getNodeAttribute(n.id, 'y') as number,
+        size: graph.getNodeAttribute(n.id, 'size') as number,
+      }));
+      const layoutEdges: Array<{ source: string; target: string }> = [];
+      graph.forEachEdge((_, __, source, target) => {
+        layoutEdges.push({ source, target });
+      });
+
+      const iterations = nodes.length > 4000 ? 45 : nodes.length > 1000 ? 70 : 120;
+      const msg: LayoutWorkerInput = { nodes: layoutNodes, edges: layoutEdges, iterations };
+
+      worker.onmessage = (ev: MessageEvent<LayoutWorkerOutput>) => {
+        const { positions } = ev.data;
+        graph.forEachNode((id) => {
+          const p = positions[id];
+          if (p) {
+            graph.setNodeAttribute(id, 'x', p.x);
+            graph.setNodeAttribute(id, 'y', p.y);
+          }
+        });
+        renderer.refresh();
+        renderer.getCamera().animatedReset({ duration: 400 });
+        setComputingLayout(false);
+        updateDashedOverlay();
+      };
+      worker.postMessage(msg);
+    }
+
+    return () => {
+      worker.terminate();
+      renderer.kill();
+      sigmaRef.current = null;
+      graphRef.current = null;
+    };
+  }, [nodes, edges, derivedHubEdges]);
+
+  // 2. 選択・LOD切替時にリフレッシュ
+  useEffect(() => {
+    sigmaRef.current?.refresh({ skipIndexation: true });
+  }, [selectedNodeId, showAllNodes, cameraZoomedIn]);
+
+  // 2b. ラベル文字サイズ・太さ変更は再レイアウトなしで即座に反映
+  useEffect(() => {
+    const renderer = sigmaRef.current;
+    if (!renderer) return;
+    renderer.setSetting('labelSize', labelSize);
+    renderer.setSetting('labelWeight', labelWeight);
+    renderer.setSetting('labelRenderedSizeThreshold', labelSize >= 18 ? 4 : 5);
+    renderer.refresh({ skipIndexation: true });
+  }, [labelSize, labelWeight]);
+
+  // 3. おすすめ仮ノードの追加・削除＋点線オーバーレイ座標更新
+  useEffect(() => {
+    const graph = graphRef.current;
+    const renderer = sigmaRef.current;
+    if (!graph || !renderer) return;
+
+    // 既存仮ノード削除
+    const toRemove: string[] = [];
+    graph.forEachNode((id, attrs) => {
+      if (attrs.nodeType === 'recommendation') toRemove.push(id);
+    });
+    for (const id of toRemove) graph.dropNode(id);
+
+    const nextLinks: Array<{ recId: string; anchorId: string }> = [];
+
+    if (showRecommendations && recommendations.length > 0) {
+      recommendations.forEach((rec, idx) => {
+        const recId = `rec:${rec.id}`;
+        const validAnchors = rec.anchorNodeIds.filter((aid) => graph.hasNode(aid));
+
+        let cx = 0;
+        let cy = 0;
+        if (validAnchors.length > 0) {
+          for (const aid of validAnchors) {
+            cx += graph.getNodeAttribute(aid, 'x') as number;
+            cy += graph.getNodeAttribute(aid, 'y') as number;
+          }
+          cx /= validAnchors.length;
+          cy /= validAnchors.length;
+        }
+        // アンカーの近くに少しずつオフセット配置
+        const angle = (idx / Math.max(1, recommendations.length)) * Math.PI * 2 + 0.6;
+        const dist = validAnchors.length > 0 ? 110 : 200;
+        const rx = cx + Math.cos(angle) * dist;
+        const ry = cy + Math.sin(angle) * dist;
+
+        if (!graph.hasNode(recId)) {
+          graph.addNode(recId, {
+            label: `★ ${rec.title}`,
+            x: rx,
+            y: ry,
+            size: 11,
+            color: '#fde047',
+            nodeType: 'recommendation',
+            isHub: true,
+            weight: 3,
+            baseColor: '#fde047',
+            forceLabel: true,
+          });
+        }
+
+        for (const aid of validAnchors) {
+          nextLinks.push({ recId, anchorId: aid });
+        }
+      });
+    }
+
+    recLinksRef.current = nextLinks;
+    renderer.refresh();
+
+    // オーバーレイ即時更新
+    const segments: DashedOverlaySegment[] = [];
+    for (const l of nextLinks) {
+      if (!graph.hasNode(l.recId) || !graph.hasNode(l.anchorId)) continue;
+      const p1 = renderer.graphToViewport({
+        x: graph.getNodeAttribute(l.recId, 'x') as number,
+        y: graph.getNodeAttribute(l.recId, 'y') as number,
+      });
+      const p2 = renderer.graphToViewport({
+        x: graph.getNodeAttribute(l.anchorId, 'x') as number,
+        y: graph.getNodeAttribute(l.anchorId, 'y') as number,
+      });
+      segments.push({ key: `${l.recId}|${l.anchorId}`, x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y });
+    }
+    setDashedLines(segments);
+  }, [recommendations, showRecommendations, computingLayout]);
+
+  // 4. 外部からのフォーカス指示（検索結果・関連ノード・アンカークリック）
+  useEffect(() => {
+    if (!focusRequest) return;
+    const renderer = sigmaRef.current;
+    const graph = graphRef.current;
+    if (!renderer || !graph || !graph.hasNode(focusRequest.nodeId)) return;
+    const pos = renderer.getNodeDisplayData(focusRequest.nodeId);
+    if (pos) {
+      renderer.getCamera().animate(
+        { x: pos.x, y: pos.y, ratio: 0.42 },
+        { duration: 480 }
+      );
+    }
+  }, [focusRequest]);
+
+  return (
+    <div className="graph-stage">
+      <div ref={containerRef} className="sigma-container" />
+
+      {/* おすすめ仮ノードと根拠ハブを結ぶ点線 SVG オーバーレイ */}
+      {dashedLines.length > 0 && (
+        <svg className="rec-svg-overlay" aria-hidden="true">
+          {dashedLines.map((s) => (
+            <line
+              key={s.key}
+              className="rec-dashed-line"
+              x1={s.x1}
+              y1={s.y1}
+              x2={s.x2}
+              y2={s.y2}
+              stroke="#fde047"
+              strokeWidth={2}
+              strokeOpacity={0.85}
+              strokeDasharray="6 8"
+              strokeLinecap="round"
+            />
+          ))}
+        </svg>
+      )}
+
+      {computingLayout && (
+        <div className="layout-toast glass-panel">
+          物理レイアウト計算中（{nodes.length.toLocaleString()} ノード）…
+        </div>
+      )}
+
+      <div className="zoom-controls">
+        <button
+          className="btn btn-sm"
+          title="拡大"
+          onClick={() => sigmaRef.current?.getCamera().animatedZoom({ duration: 200 })}
+        >
+          <Plus size={15} />
+        </button>
+        <button
+          className="btn btn-sm"
+          title="縮小"
+          onClick={() => sigmaRef.current?.getCamera().animatedUnzoom({ duration: 200 })}
+        >
+          <Minus size={15} />
+        </button>
+        <button
+          className="btn btn-sm"
+          title="全体表示"
+          onClick={() => sigmaRef.current?.getCamera().animatedReset({ duration: 300 })}
+        >
+          <Maximize2 size={14} />
+        </button>
+      </div>
+    </div>
+  );
+}
