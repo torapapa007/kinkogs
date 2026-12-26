@@ -8,5 +8,10 @@ exports/
 .env
 .env.*
 *.log
+*.apk
 .DS_Store
 Thumbs.db
+mobile/android/local.properties
+mobile/android/.gradle/
+mobile/android/build/
+mobile/android/app/build/
