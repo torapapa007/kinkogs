@@ -51,7 +51,19 @@ npm run dev
 npm run dev:web
 ```
 
-## Using on Mobile (Android / iOS)
+## Android App (Standalone APK — No PC Server Required)
+
+Download and install the latest standalone Android APK directly from GitHub Releases:
+
+- **Latest Release**: [Kinkogs Android v1.0.0](https://github.com/torapapa007/kinkogs/releases/tag/v1.0.0) (`Kinkogs-v1.0.0.apk`)
+- Connects directly to `https://api.discogs.com` via `CapacitorHttp` and stores data locally in `IndexedDB`.
+- Includes built-in Demo Data (160 releases), progressive background credit syncing, automatic English/Japanese UI, System/Light/Dark modes, and 4 text sizes up to `22px` extra-bold.
+
+## Chrome Extension (Manifest V3)
+
+See [extension/README.md](extension/README.md) for the standalone Side Panel + Fullscreen Chrome extension (`extension/`).
+
+## Using on Mobile via PWA (Android / iOS)
 The server listens on `0.0.0.0:3001`.
 1. Connect your phone to the same Wi-Fi network (or use **Tailscale** for secure remote access).
 2. Open `http://<YOUR_PC_IP>:3001` in your mobile browser.

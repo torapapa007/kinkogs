@@ -47,7 +47,19 @@ npm run dev
 npm run dev:web
 ```
 
-## スマホ（Android / iOS）から使う方法
+## Android アプリ（PC サーバー不要・単体 APK）
+
+GitHub Releases から最新 APK を直接ダウンロードしてインストールできます。
+
+- **最新リリース**: [Kinkogs Android v1.0.0](https://github.com/torapapa007/kinkogs/releases/tag/v1.0.0)（`Kinkogs-v1.0.0.apk`）
+- `CapacitorHttp` で `https://api.discogs.com` へ直接通信し、データは端末内 `IndexedDB` に保存します。
+- デモデータ（160枚）内蔵、段階的バックグラウンド同期、日英自動切替、システム/ライト/ダーク、文字サイズ 4 段階（最大 `22px` 超特太）に対応。
+
+## Chrome 拡張機能（Manifest V3）
+
+サーバー不要のサイドパネル＋全画面版 Chrome 拡張機能については [extension/README.md](extension/README.md) をご覧ください。
+
+## スマホ（Android / iOS）から PWA で使う方法
 サーバーは `0.0.0.0:3001` で待ち受けています。
 1. PC と同じ Wi-Fi に接続する（または **Tailscale** で外出先からも安全に接続）
 2. スマホのブラウザで `http://<PCのIPアドレス>:3001` を開く
