@@ -1,6 +1,6 @@
 {
-  "name": "Discogs Link Graph",
-  "short_name": "DiscogsGraph",
+  "name": "Kinkogs — Discogs Link Graph",
+  "short_name": "Kinkogs",
   "description": "Discogsコレクションの年代・アーティスト・プロデューサー関係を動的に可視化するリンク関係図",
   "start_url": "/",
   "display": "standalone",

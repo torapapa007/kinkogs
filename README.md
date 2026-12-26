@@ -1,56 +1,76 @@
-# Discogs Link Graph
+# Kinkogs
+Link Graph from Your Discogs Collection
 
-自分の Discogs コレクションを使って、年代・アーティスト・プロデューサー・レーベル・スタイルの繋がりを **Obsidian 風の動的リンク関係図** として可視化するローカルアプリ（PC / Android / iOS PWA）です。
+[日本語のREADMEはこちら](README.ja.md)
 
-## 特徴
-- **最大 5,000 枚対応の永続同期エンジン**: `node:sqlite` にキューを保存するため、ブラウザやスマホを閉じても継続・再開可能。残り時間（ETA）と直近ジャケット表示、500枚超時の任意「途中プレビュー」ボタンを搭載。
-- **オリジナル発売年**: `GET /masters/{master_id}` で再発盤ではなくオリジナル発売年を取得（重複 `master_id` は1回だけ取得）。
-- **人物統合 & 役割切替**: 同一 Discogs 人物 ID はアーティスト／プロデューサー兼任の1ノードに統合。デフォルトはメインアーティスト＋制作コア陣（`Producer`, `Co-producer`, `Executive Producer`, `Arranged By`, `Mixed By`）。
-- **WebGL + LOD 描画**: `Sigma.js` + `graphology` + Web Worker `ForceAtlas2` により大規模グラフでも滑らか。初期表示はハブ中心、ズームインやトグルで個別盤を展開。
-- **おすすめ 3 枚エンジン（外部 LLM 不要）**: 「王道ドンピシャ」「プロデューサー繋がり（`extraartists` 検証済み）」「レーベル・年代の発見」の 3 枠を算出し、根拠スコープ（選択ノード / 絞り込み / 全体）とデータ単位（マスター / リリース）を常時明示。グラフ上に点線の仮ノードで繋ぎ目を表示。
+**Kinkogs** is a local-first web app (PC / Android / iOS PWA) that visualizes your Discogs record collection as a dynamic, **Obsidian-style link graph** — revealing which eras, artists, producers, labels, and styles shape your taste.
 
-## 起動方法（Windows / macOS / Linux）
+## Features
+- **Persistent Sync Engine (Up to 5,000+ Releases)**: Queues Discogs API jobs in `node:sqlite`, so syncing continues and resumes cleanly even if you close your browser or phone. Displays progress, estimated time remaining (ETA), recent cover art, rate-limit status, and an optional mid-sync preview button for collections over 500 releases.
+- **Original Release Year Resolution**: Fetches `GET /masters/{master_id}` (deduplicated per master) so reissues are grouped under their original release year instead of their pressing year, with `release.year` fallback when no master exists.
+- **Person Deduplication & Role Controls**: Merges identical Discogs person IDs into a single node (highlighting dual Artist & Producer roles with distinct edge colors). Default view focuses on primary artists and core production roles (`Producer`, `Co-producer`, `Executive Producer`, `Arranged By`, `Mixed By`); engineers and session credits can be toggled on at any time.
+- **WebGL + LOD Rendering**: Powered by `Sigma.js`, `graphology`, and a Web Worker `ForceAtlas2` layout for smooth exploration of large collections. Zoomed-out view emphasizes hub nodes and derived co-occurrence links; zooming in or toggling full view expands individual releases.
+- **3-Pick Recommendation Engine (No External LLM Required)**: Suggests three unowned releases using Discogs API search and your graph weights:
+  1. **Classic Fit** — top artist / era × style staple
+  2. **Producer Link** — another artist's release verified via `GET /releases/{id}` `extraartists`
+  3. **Label & Era Discovery** — high want-to-have gem from your favorite label and style
+  Every recommendation transparently displays its basis scope (`global`, `node`, or `filter`), data unit (`master` or `release`), selection reason, Wantlist badge, and animated dashed links to anchor nodes on the graph.
+- **Comfort & Customization**:
+  - **System / Light / Dark** display modes (with theme-aware graph label outlines and hover pills)
+  - **4 Font Size Presets**: `Normal` (`13px`) / `Large` (`16px`) / `X-Large` (`19px`) / `XX-Large Bold` (`22px`, weight `800`) — persisted in `localStorage`
+  - **Kinkogs Brand Experience**: Launch splash screen (click/tap to skip) and persistent bottom-right logo badge
+  - **Square Cover Art**: Full 1:1 album artwork display in the detail panel
 
-必要環境: **Node.js 24 以上**
+## Getting Started (Windows / macOS / Linux)
+
+**Requirement**: **Node.js 24+**
 
 ```powershell
-# 1. 依存インストール
+# 1. Install dependencies
 npm install
 
-# 2. ビルド
+# 2. Build shared, server, and web workspaces
 npm run build
 
-# 3. 起動（バックエンド＋PWAを http://localhost:3001 で配信）
+# 3. Start (serves backend API + PWA at http://localhost:3001)
 npm start
 ```
 
-ブラウザで `http://localhost:3001` を開きます。  
-Discogs トークンなしで試したい場合は、画面下部の **「デモデータで試す（180枚）」** または **「5,000枚スケール検証データ」** を押してください。
+Open `http://localhost:3001` in your browser.  
+Want to try it without a Discogs token? Click **"Try with demo data (180 releases)"** or **"5,000-release scale test data"** on the setup screen.
 
-## 開発モード
+> **Security Note**: Your Discogs Personal Access Token and local SQLite database (`server/data/discogs-graph.db`) stay strictly on your local machine and are excluded via `.gitignore`.
+
+## Development Mode
 
 ```powershell
-# サーバー（ポート 3001）
+# Backend server (port 3001)
 npm run dev
 
-# 別ターミナルでフロント（ポート 5173）
+# Frontend Vite dev server (port 5173, in another terminal)
 npm run dev:web
 ```
 
-## スマホ（Android / iOS）から使う方法
-サーバーは `0.0.0.0:3001` で待ち受けています。
-1. PC と同じ Wi-Fi に接続する（または **Tailscale** で外出先からも安全に接続）
-2. スマホのブラウザで `http://<PCのIPアドレス>:3001` を開く
-3. ブラウザのメニューから **「ホーム画面に追加」** を選ぶと PWA として全画面で使えます
+## Using on Mobile (Android / iOS)
+The server listens on `0.0.0.0:3001`.
+1. Connect your phone to the same Wi-Fi network (or use **Tailscale** for secure remote access).
+2. Open `http://<YOUR_PC_IP>:3001` in your mobile browser.
+3. Choose **Add to Home Screen** to install Kinkogs as a full-screen PWA.
 
-## テスト
+## Testing & Scale Benchmark
 
 ```powershell
+# Run unit tests (node:test)
 npm test
-```
 
-## 5,000 枚スケール検証
-
-```powershell
+# Seed 5,000 synthetic releases for local scale testing
 npm run seed -- --count=5000
 ```
+
+## Development Process & AI-Assisted Workflow
+
+This project was built using an **AI-assisted development workflow** (utilizing generative AI such as Gemini / ChatGPT as a pair-programming partner) to accelerate prototyping and ensure compliance with **modern web/PWA and Discogs API best practices**.
+
+* **Architecture & Design (Author)**: Defined project requirements, designed the UI/UX, and carefully scoped Discogs API token handling and rate-limit management (keeping credentials strictly server-side) to ensure user security.
+* **Implementation & Refactoring (AI-Assisted + Author Review)**: Leveraged AI to generate initial boilerplate code, followed by manual refactoring for readability, edge-case error handling, and security validation.
+* **Testing & Verification (Author)**: Conducted end-to-end manual testing across various web environments, debugged runtime behaviors, and verified overall stability.

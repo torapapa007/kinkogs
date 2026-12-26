@@ -14,7 +14,7 @@ import type {
 import { api, formatUnitShort } from './api';
 import { SyncScreen } from './components/SyncScreen';
 import { GraphCanvas } from './components/GraphCanvas';
-import { ControlBar, type FontPreset } from './components/ControlBar';
+import { ControlBar, type FontPreset, type ThemeMode } from './components/ControlBar';
 import { DetailPanel } from './components/DetailPanel';
 import { RecommendPanel } from './components/RecommendPanel';
 
@@ -40,6 +40,16 @@ function loadSavedFontPreset(): FontPreset {
     // ignore storage errors
   }
   return 'large'; // デフォルトは見やすさ重視の「大きめ」
+}
+
+function loadSavedThemeMode(): ThemeMode {
+  try {
+    const v = window.localStorage.getItem('discogs-graph:themeMode');
+    if (v === 'system' || v === 'light' || v === 'dark') return v;
+  } catch {
+    // ignore storage errors
+  }
+  return 'system';
 }
 
 export function App() {
@@ -81,6 +91,49 @@ export function App() {
       const idx = FONT_PRESET_ORDER.indexOf(prev);
       return FONT_PRESET_ORDER[(idx + 1) % FONT_PRESET_ORDER.length];
     });
+  };
+
+  // 表示モード（システム / ライト / ダーク、localStorage に永続保存）
+  const [themeMode, setThemeMode] = useState<ThemeMode>(loadSavedThemeMode);
+  const [systemPrefersLight, setSystemPrefersLight] = useState<boolean>(
+    () => window.matchMedia?.('(prefers-color-scheme: light)').matches ?? false
+  );
+
+  useEffect(() => {
+    const mql = window.matchMedia?.('(prefers-color-scheme: light)');
+    if (!mql) return;
+    const onChange = (e: MediaQueryListEvent) => setSystemPrefersLight(e.matches);
+    mql.addEventListener('change', onChange);
+    return () => mql.removeEventListener('change', onChange);
+  }, []);
+
+  const resolvedTheme: 'dark' | 'light' =
+    themeMode === 'system' ? (systemPrefersLight ? 'light' : 'dark') : themeMode;
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = resolvedTheme;
+    try {
+      window.localStorage.setItem('discogs-graph:themeMode', themeMode);
+    } catch {
+      // ignore storage errors
+    }
+  }, [themeMode, resolvedTheme]);
+
+  // 起動スプラッシュ画面（Kinkogs ロゴ）
+  const [splashState, setSplashState] = useState<'show' | 'fading' | 'hidden'>('show');
+
+  useEffect(() => {
+    const fadeTimer = window.setTimeout(() => setSplashState('fading'), 1150);
+    const hideTimer = window.setTimeout(() => setSplashState('hidden'), 1620);
+    return () => {
+      window.clearTimeout(fadeTimer);
+      window.clearTimeout(hideTimer);
+    };
+  }, []);
+
+  const dismissSplash = () => {
+    setSplashState((prev) => (prev === 'hidden' ? prev : 'fading'));
+    window.setTimeout(() => setSplashState('hidden'), 320);
   };
 
   // UIパネル状態
@@ -313,27 +366,44 @@ export function App() {
     );
   }
 
+  const splashElement = splashState !== 'hidden' && (
+    <div
+      className={`splash-overlay ${splashState === 'fading' ? 'fading' : ''}`}
+      onClick={dismissSplash}
+      role="dialog"
+      aria-label="Kinkogs 起動画面"
+    >
+      <img className="splash-logo" src="/kinkogs-logo.png" alt="Kinkogs" />
+      <div className="splash-tagline">from Your Discogs Collection</div>
+    </div>
+  );
+
   if (view === 'sync') {
     return (
-      <SyncScreen
-        config={config}
-        syncStatus={syncStatus}
-        onConfigSaved={() => void refreshConfigAndSync()}
-        onEnterGraph={(preview) => {
-          setPreviewMode(preview);
-          setView('graph');
-        }}
-        onDemoLoaded={() => {
-          setPreviewMode(false);
-          setYearFilterActive(false);
-          void refreshConfigAndSync().then(() => setView('graph'));
-        }}
-      />
+      <>
+        <SyncScreen
+          config={config}
+          syncStatus={syncStatus}
+          onConfigSaved={() => void refreshConfigAndSync()}
+          onEnterGraph={(preview) => {
+            setPreviewMode(preview);
+            setView('graph');
+          }}
+          onDemoLoaded={() => {
+            setPreviewMode(false);
+            setYearFilterActive(false);
+            void refreshConfigAndSync().then(() => setView('graph'));
+          }}
+        />
+        {splashElement}
+      </>
     );
   }
 
+  const hasRightDrawer = Boolean((selectedNode && !recOpen) || recOpen);
+
   return (
-    <div className="app-shell">
+    <div className={`app-shell ${hasRightDrawer ? 'has-right-drawer' : ''}`}>
       {/* WebGL グラフ本体 */}
       {graphData && (
         <GraphCanvas
@@ -343,6 +413,7 @@ export function App() {
           showAllNodes={showAllNodes}
           labelSize={FONT_PRESET_CONFIG[fontPreset].graphLabelSize}
           labelWeight={FONT_PRESET_CONFIG[fontPreset].graphLabelWeight}
+          resolvedTheme={resolvedTheme}
           recommendations={recData?.items ?? []}
           showRecommendations={recShowOnGraph && (recData?.items.length ?? 0) > 0}
           onSelectNode={(id) => {
@@ -451,6 +522,8 @@ export function App() {
         }}
         fontPreset={fontPreset}
         onChangeFontPreset={setFontPreset}
+        themeMode={themeMode}
+        onChangeThemeMode={setThemeMode}
         includeVarious={includeVarious}
         onToggleVarious={() => setIncludeVarious((v) => !v)}
         includeOtherCredits={includeOtherCredits}
@@ -520,6 +593,13 @@ export function App() {
           <span style={{ color: '#38bdf8' }}>更新中…</span>
         )}
       </div>
+
+      {/* 常時表示ロゴ（最下部右） */}
+      <div className="brand-watermark" aria-label="Kinkogs">
+        <img src="/kinkogs-logo.png" alt="Kinkogs" />
+      </div>
+
+      {splashElement}
     </div>
   );
 }

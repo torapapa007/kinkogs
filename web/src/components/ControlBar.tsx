@@ -2,6 +2,7 @@ import { X, RefreshCw, Database } from 'lucide-react';
 import { PERSON_KIND_COLORS, NODE_COLORS, type CountUnit, type GraphStats, type NodeType, type YearBin } from '@discogs-graph/shared';
 
 export type FontPreset = 'normal' | 'large' | 'xlarge' | 'xxlarge';
+export type ThemeMode = 'system' | 'light' | 'dark';
 
 interface ControlBarProps {
   open: boolean;
@@ -14,6 +15,8 @@ interface ControlBarProps {
   onChangeUnit: (unit: CountUnit) => void;
   fontPreset: FontPreset;
   onChangeFontPreset: (preset: FontPreset) => void;
+  themeMode: ThemeMode;
+  onChangeThemeMode: (mode: ThemeMode) => void;
   includeVarious: boolean;
   onToggleVarious: () => void;
   includeOtherCredits: boolean;
@@ -49,6 +52,8 @@ export function ControlBar({
   onChangeUnit,
   fontPreset,
   onChangeFontPreset,
+  themeMode,
+  onChangeThemeMode,
   includeVarious,
   onToggleVarious,
   includeOtherCredits,
@@ -75,6 +80,22 @@ export function ControlBar({
         <button className="btn btn-ghost btn-sm" onClick={onClose} aria-label="閉じる">
           <X size={15} />
         </button>
+      </div>
+
+      {/* 表示モード（システム / ライト / ダーク） */}
+      <div>
+        <p className="section-heading">表示モード</p>
+        <div className="segmented">
+          <button className={themeMode === 'system' ? 'active' : ''} onClick={() => onChangeThemeMode('system')}>
+            システム
+          </button>
+          <button className={themeMode === 'light' ? 'active' : ''} onClick={() => onChangeThemeMode('light')}>
+            ライト
+          </button>
+          <button className={themeMode === 'dark' ? 'active' : ''} onClick={() => onChangeThemeMode('dark')}>
+            ダーク
+          </button>
+        </div>
       </div>
 
       {/* 文字サイズ（UI & グラフラベル） */}

@@ -19,6 +19,7 @@ interface GraphCanvasProps {
   showAllNodes: boolean;
   labelSize: number;
   labelWeight: string;
+  resolvedTheme: 'dark' | 'light';
   recommendations: RecommendationItemDTO[];
   showRecommendations: boolean;
   onSelectNode: (id: string | null) => void;
@@ -113,90 +114,96 @@ function buildDerivedHubEdges(nodes: GraphNodeDTO[], edges: GraphEdgeDTO[]): Gra
   });
 }
 
-/** ダークテーマ用のカスタムラベル描画（エッジ上でも読みやすいよう暗い縁取りを付与） */
-function drawDarkNodeLabel(
-  context: CanvasRenderingContext2D,
-  data: { x: number; y: number; size: number; label: string | null; color: string },
-  settings: { labelSize: number; labelFont: string; labelWeight: string }
-): void {
-  if (!data.label) return;
-  const size = settings.labelSize;
-  context.font = `${settings.labelWeight} ${size}px ${settings.labelFont}`;
-  context.textBaseline = 'middle';
-  const x = data.x + data.size + 4;
-  const y = data.y;
+/** テーマに応じたカスタムラベル描画（エッジ上でも読みやすいよう縁取りを付与） */
+function createDrawNodeLabel(isLightRef: { current: boolean }) {
+  return function drawThemedNodeLabel(
+    context: CanvasRenderingContext2D,
+    data: { x: number; y: number; size: number; label: string | null; color: string },
+    settings: { labelSize: number; labelFont: string; labelWeight: string }
+  ): void {
+    if (!data.label) return;
+    const isLight = isLightRef.current;
+    const size = settings.labelSize;
+    context.font = `${settings.labelWeight} ${size}px ${settings.labelFont}`;
+    context.textBaseline = 'middle';
+    const x = data.x + data.size + 4;
+    const y = data.y;
 
-  context.lineJoin = 'round';
-  context.miterLimit = 2;
-  context.strokeStyle = 'rgba(11, 14, 20, 0.94)';
-  context.lineWidth = Math.max(3.5, size * 0.28);
-  context.strokeText(data.label, x, y);
+    context.lineJoin = 'round';
+    context.miterLimit = 2;
+    context.strokeStyle = isLight ? 'rgba(248, 250, 252, 0.96)' : 'rgba(11, 14, 20, 0.94)';
+    context.lineWidth = Math.max(3.5, size * 0.28);
+    context.strokeText(data.label, x, y);
 
-  context.fillStyle = '#f8fafc';
-  context.fillText(data.label, x, y);
+    context.fillStyle = isLight ? '#0f172a' : '#f8fafc';
+    context.fillText(data.label, x, y);
+  };
 }
 
-/** ダークテーマ用のカスタムホバー描画（白帯を廃止し、暗いピル＋発光リング＋高コントラスト文字に） */
-function drawDarkNodeHover(
-  context: CanvasRenderingContext2D,
-  data: { x: number; y: number; size: number; label: string | null; color: string },
-  settings: { labelSize: number; labelFont: string; labelWeight: string }
-): void {
-  const size = settings.labelSize;
-  const hoverWeight = settings.labelWeight === '800' ? '800' : '600';
-  const font = `${hoverWeight} ${size + 1}px ${settings.labelFont}`;
-  context.font = font;
+/** テーマに応じたカスタムホバー描画（白帯問題を解消し、ピル＋発光リング＋高コントラスト文字に） */
+function createDrawNodeHover(isLightRef: { current: boolean }) {
+  return function drawThemedNodeHover(
+    context: CanvasRenderingContext2D,
+    data: { x: number; y: number; size: number; label: string | null; color: string },
+    settings: { labelSize: number; labelFont: string; labelWeight: string }
+  ): void {
+    const isLight = isLightRef.current;
+    const size = settings.labelSize;
+    const hoverWeight = settings.labelWeight === '800' ? '800' : '600';
+    const font = `${hoverWeight} ${size + 1}px ${settings.labelFont}`;
+    context.font = font;
 
-  // 発光する外枠リング
-  context.save();
-  context.beginPath();
-  context.arc(data.x, data.y, data.size + 4.5, 0, Math.PI * 2);
-  context.fillStyle = 'rgba(11, 14, 20, 0.9)';
-  context.fill();
-  context.lineWidth = 2.5;
-  context.strokeStyle = data.color;
-  context.shadowColor = data.color;
-  context.shadowBlur = 12;
-  context.stroke();
-  context.restore();
+    // 発光する外枠リング
+    context.save();
+    context.beginPath();
+    context.arc(data.x, data.y, data.size + 4.5, 0, Math.PI * 2);
+    context.fillStyle = isLight ? 'rgba(255, 255, 255, 0.95)' : 'rgba(11, 14, 20, 0.9)';
+    context.fill();
+    context.lineWidth = 2.5;
+    context.strokeStyle = data.color;
+    context.shadowColor = data.color;
+    context.shadowBlur = isLight ? 8 : 12;
+    context.stroke();
+    context.restore();
 
-  // ノード本体を描き直して輪郭をくっきりさせる
-  context.beginPath();
-  context.arc(data.x, data.y, data.size, 0, Math.PI * 2);
-  context.fillStyle = data.color;
-  context.fill();
+    // ノード本体を描き直して輪郭をくっきりさせる
+    context.beginPath();
+    context.arc(data.x, data.y, data.size, 0, Math.PI * 2);
+    context.fillStyle = data.color;
+    context.fill();
 
-  if (!data.label) return;
+    if (!data.label) return;
 
-  const textWidth = context.measureText(data.label).width;
-  const padX = 9;
-  const padY = 5;
-  const boxH = size + padY * 2 + 2;
-  const boxW = textWidth + padX * 2;
-  const boxX = data.x + data.size + 9;
-  const boxY = data.y - boxH / 2;
-  const radius = 7;
+    const textWidth = context.measureText(data.label).width;
+    const padX = 9;
+    const padY = 5;
+    const boxH = size + padY * 2 + 2;
+    const boxW = textWidth + padX * 2;
+    const boxX = data.x + data.size + 9;
+    const boxY = data.y - boxH / 2;
+    const radius = 7;
 
-  context.save();
-  context.shadowColor = 'rgba(0, 0, 0, 0.65)';
-  context.shadowBlur = 14;
-  context.shadowOffsetY = 3;
-  context.beginPath();
-  context.roundRect(boxX, boxY, boxW, boxH, radius);
-  context.fillStyle = 'rgba(15, 20, 32, 0.96)';
-  context.fill();
-  context.restore();
+    context.save();
+    context.shadowColor = isLight ? 'rgba(15, 23, 42, 0.22)' : 'rgba(0, 0, 0, 0.65)';
+    context.shadowBlur = 14;
+    context.shadowOffsetY = 3;
+    context.beginPath();
+    context.roundRect(boxX, boxY, boxW, boxH, radius);
+    context.fillStyle = isLight ? 'rgba(255, 255, 255, 0.98)' : 'rgba(15, 20, 32, 0.96)';
+    context.fill();
+    context.restore();
 
-  context.beginPath();
-  context.roundRect(boxX, boxY, boxW, boxH, radius);
-  context.lineWidth = 1.25;
-  context.strokeStyle = data.color;
-  context.stroke();
+    context.beginPath();
+    context.roundRect(boxX, boxY, boxW, boxH, radius);
+    context.lineWidth = 1.5;
+    context.strokeStyle = data.color;
+    context.stroke();
 
-  context.font = font;
-  context.textBaseline = 'middle';
-  context.fillStyle = '#f8fafc';
-  context.fillText(data.label, boxX + padX, data.y + 0.5);
+    context.font = font;
+    context.textBaseline = 'middle';
+    context.fillStyle = isLight ? '#0f172a' : '#f8fafc';
+    context.fillText(data.label, boxX + padX, data.y + 0.5);
+  };
 }
 
 export function GraphCanvas({
@@ -206,6 +213,7 @@ export function GraphCanvas({
   showAllNodes,
   labelSize,
   labelWeight,
+  resolvedTheme,
   recommendations,
   showRecommendations,
   onSelectNode,
@@ -219,6 +227,7 @@ export function GraphCanvas({
   const showAllRef = useRef(showAllNodes);
   const labelSizeRef = useRef(labelSize);
   const labelWeightRef = useRef(labelWeight);
+  const isLightRef = useRef(resolvedTheme === 'light');
   const onSelectRef = useRef(onSelectNode);
   const [computingLayout, setComputingLayout] = useState(false);
   const [dashedLines, setDashedLines] = useState<DashedOverlaySegment[]>([]);
@@ -229,6 +238,7 @@ export function GraphCanvas({
   showAllRef.current = showAllNodes;
   labelSizeRef.current = labelSize;
   labelWeightRef.current = labelWeight;
+  isLightRef.current = resolvedTheme === 'light';
   onSelectRef.current = onSelectNode;
 
   const recLinksRef = useRef<Array<{ recId: string; anchorId: string }>>([]);
@@ -316,15 +326,15 @@ export function GraphCanvas({
 
     const renderer = new Sigma(graph, container, {
       renderLabels: true,
-      labelColor: { color: '#f1f5f9' },
+      labelColor: { color: isLightRef.current ? '#0f172a' : '#f1f5f9' },
       labelFont: 'Inter, Hiragino Kaku Gothic ProN, sans-serif',
       labelSize: labelSizeRef.current,
       labelWeight: labelWeightRef.current,
       labelDensity: 0.14,
       labelRenderedSizeThreshold: 5,
-      defaultDrawNodeLabel: drawDarkNodeLabel,
-      defaultDrawNodeHover: drawDarkNodeHover,
-      defaultEdgeColor: 'rgba(148, 163, 184, 0.2)',
+      defaultDrawNodeLabel: createDrawNodeLabel(isLightRef),
+      defaultDrawNodeHover: createDrawNodeHover(isLightRef),
+      defaultEdgeColor: 'rgba(148, 163, 184, 0.25)',
       enableEdgeEvents: false,
       allowInvalidContainer: true,
       zIndex: true,
@@ -360,11 +370,11 @@ export function GraphCanvas({
             res.hidden = false;
             res.forceLabel = graph.degree(focusId) <= 40 || isHub || isRec;
           } else if (hop2.has(nodeId)) {
-            res.color = 'rgba(148, 163, 184, 0.35)';
+            res.color = isLightRef.current ? 'rgba(100, 116, 139, 0.35)' : 'rgba(148, 163, 184, 0.35)';
             res.label = '';
             if (!showAll && !zoomedIn && !isHub && !isRec) res.hidden = true;
           } else {
-            res.color = 'rgba(51, 65, 85, 0.28)';
+            res.color = isLightRef.current ? 'rgba(148, 163, 184, 0.28)' : 'rgba(51, 65, 85, 0.28)';
             res.label = '';
             if (!showAll && !zoomedIn && !isHub && !isRec) res.hidden = true;
           }
@@ -389,10 +399,12 @@ export function GraphCanvas({
             return res;
           }
           if (focusId && source !== focusId && target !== focusId) {
-            res.color = 'rgba(51, 65, 85, 0.08)';
+            res.color = isLightRef.current ? 'rgba(148, 163, 184, 0.14)' : 'rgba(51, 65, 85, 0.08)';
           } else if (focusId) {
             res.color = 'rgba(56, 189, 248, 0.65)';
             res.size = 1.6;
+          } else if (isLightRef.current) {
+            res.color = 'rgba(100, 116, 139, 0.28)';
           }
           return res;
         }
@@ -423,7 +435,7 @@ export function GraphCanvas({
             res.size = 1.8;
             res.hidden = false;
           } else {
-            res.color = 'rgba(51, 65, 85, 0.06)';
+            res.color = isLightRef.current ? 'rgba(148, 163, 184, 0.12)' : 'rgba(51, 65, 85, 0.06)';
           }
         }
         return res;
@@ -540,15 +552,16 @@ export function GraphCanvas({
     sigmaRef.current?.refresh({ skipIndexation: true });
   }, [selectedNodeId, showAllNodes, cameraZoomedIn]);
 
-  // 2b. ラベル文字サイズ・太さ変更は再レイアウトなしで即座に反映
+  // 2b. ラベル文字サイズ・太さ・テーマ変更は再レイアウトなしで即座に反映
   useEffect(() => {
     const renderer = sigmaRef.current;
     if (!renderer) return;
     renderer.setSetting('labelSize', labelSize);
     renderer.setSetting('labelWeight', labelWeight);
+    renderer.setSetting('labelColor', { color: resolvedTheme === 'light' ? '#0f172a' : '#f1f5f9' });
     renderer.setSetting('labelRenderedSizeThreshold', labelSize >= 18 ? 4 : 5);
     renderer.refresh({ skipIndexation: true });
-  }, [labelSize, labelWeight]);
+  }, [labelSize, labelWeight, resolvedTheme]);
 
   // 3. おすすめ仮ノードの追加・削除＋点線オーバーレイ座標更新
   useEffect(() => {

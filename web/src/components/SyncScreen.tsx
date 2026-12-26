@@ -92,9 +92,11 @@ export function SyncScreen({
   return (
     <div className="sync-screen">
       <div className="sync-card glass-panel">
-        <h1 className="sync-title">
-          <Disc3 size={28} color="#38bdf8" />
-          Discogs Link Graph
+        <div className="sync-logo-badge">
+          <img src="/kinkogs-logo.png" alt="Kinkogs" />
+        </div>
+        <h1 className="sync-title" style={{ fontSize: 18 }}>
+          Discogs コレクション設定・同期
         </h1>
         <p className="sync-subtitle">
           自分の Discogs コレクションから、年代・アーティスト・プロデューサー・レーベルの繋がりを
