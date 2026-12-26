@@ -74,3 +74,7 @@ This project was built using an **AI-assisted development workflow** (utilizing 
 * **Architecture & Design (Author)**: Defined project requirements, designed the UI/UX, and carefully scoped Discogs API token handling and rate-limit management (keeping credentials strictly server-side) to ensure user security.
 * **Implementation & Refactoring (AI-Assisted + Author Review)**: Leveraged AI to generate initial boilerplate code, followed by manual refactoring for readability, edge-case error handling, and security validation.
 * **Testing & Verification (Author)**: Conducted end-to-end manual testing across various web environments, debugged runtime behaviors, and verified overall stability.
+
+## License
+
+This project is licensed under the [MIT License](LICENSE).
