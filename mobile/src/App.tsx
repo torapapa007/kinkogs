@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ExternalLink, Pause, Play, Search, SlidersHorizontal, Sparkles, X, Disc3 } from 'lucide-react';
+import { Copy, Check, ExternalLink, Pause, Play, Search, SlidersHorizontal, Sparkles, X, Disc3 } from 'lucide-react';
 import { NODE_COLORS, PERSON_KIND_COLORS } from '@discogs-graph/shared';
 import {
   getAllReleases,
@@ -32,7 +32,25 @@ export function App() {
   const [token, setToken] = useState('');
   const [progress, setProgress] = useState<SyncProgress>({ phase: 'idle', completed: 0, total: 0, currentTitle: '' });
   const [error, setError] = useState<string | null>(null);
+  const [copiedUrl, setCopiedUrl] = useState(false);
   const [splash, setSplash] = useState<'show' | 'fading' | 'hidden'>('show');
+
+  const handleCopyTokenUrl = async () => {
+    const url = 'https://www.discogs.com/settings/developers';
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedUrl(true);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = url;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+      setCopiedUrl(true);
+    }
+    window.setTimeout(() => setCopiedUrl(false), 2200);
+  };
 
   const [axes, setAxes] = useState<MobNodeType[]>(['work', 'person', 'label', 'decade', 'style']);
   const [showAll, setShowAll] = useState(false);
@@ -173,6 +191,14 @@ export function App() {
             <p style={{ margin: 0, fontSize: 13.5, color: 'var(--text-secondary)', lineHeight: 1.5 }}>{t.subtitle}</p>
             <input className="text-input" placeholder={t.usernamePlaceholder} value={username} onChange={(e) => setUsername(e.target.value)} />
             <input className="text-input" type="password" placeholder={settings.token ? t.tokenSaved : t.tokenPlaceholder} value={token} onChange={(e) => setToken(e.target.value)} />
+            <div style={{ padding: '10px 12px', borderRadius: 10, background: 'var(--bg-input)', border: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 7 }}>
+              <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-primary)' }}>{t.tokenHelpTitle}</div>
+              <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', lineHeight: 1.5 }}>{t.tokenHelpBody}</div>
+              <button type="button" className="btn btn-sm" onClick={() => void handleCopyTokenUrl()} style={{ alignSelf: 'flex-start' }}>
+                {copiedUrl ? <Check size={13} color="#34d399" /> : <Copy size={13} />}
+                <span>{copiedUrl ? t.copiedTokenUrl : `${t.copyTokenUrl} (discogs.com/settings/developers)`}</span>
+              </button>
+            </div>
             {error && <div style={{ color: '#fda4af', fontSize: 12.5 }}>{error}</div>}
             {isSyncing && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
