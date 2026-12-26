@@ -104,6 +104,32 @@ export function App() {
     });
   }, []);
 
+  // 別アプリ／別タブから戻った際にバックグラウンド取得済みの最新クレジットがある場合のみ反映
+  const releasesCountKeyRef = useRef('');
+  useEffect(() => {
+    const c = releases.filter((r) => r.creditsSynced).length;
+    const m = releases.filter((r) => r.masterSynced).length;
+    releasesCountKeyRef.current = `${releases.length}:${c}:${m}`;
+  }, [releases]);
+
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void getAllReleases().then((rels) => {
+          if (rels.length === 0) return;
+          const c = rels.filter((r) => r.creditsSynced).length;
+          const m = rels.filter((r) => r.masterSynced).length;
+          const nextKey = `${rels.length}:${c}:${m}`;
+          if (nextKey !== releasesCountKeyRef.current) {
+            setReleases(rels);
+          }
+        });
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, []);
+
   const graph = useMemo(
     () => buildMobileGraph(releases, { axes, includeOtherCredits: includeOther, includeVarious }),
     [releases, axes, includeOther, includeVarious]

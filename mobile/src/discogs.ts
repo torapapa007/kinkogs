@@ -8,6 +8,7 @@ import {
   type StoredCredit,
   type StoredRelease,
 } from './storage';
+import { startSyncKeepAlive, stopSyncKeepAlive, updateSyncKeepAlive } from './keepAlive';
 
 const API_BASE = 'https://api.discogs.com';
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -96,7 +97,21 @@ export async function runMobileProgressiveSync(opts: {
   onDataUpdated: (releases: StoredRelease[], isInitialListReady: boolean) => void;
 }): Promise<void> {
   const { username, token, resumeOnly, shouldStop, onProgress, onDataUpdated } = opts;
+  const isJa = typeof navigator !== 'undefined' && (navigator.language || '').toLowerCase().startsWith('ja');
+  let lastNotifAt = 0;
+  const notify = (text: string, force = false) => {
+    const now = Date.now();
+    if (!force && now - lastNotifAt < 3000) return;
+    lastNotifAt = now;
+    void updateSyncKeepAlive('Kinkogs', text);
+  };
 
+  await startSyncKeepAlive(
+    'Kinkogs',
+    isJa ? 'バックグラウンドで同期を開始しています…' : 'Starting background Discogs sync…'
+  );
+
+  try {
   let allReleases = await getAllReleases();
 
   if (!resumeOnly || allReleases.length === 0 || allReleases.every((r) => r.isDemo)) {
@@ -116,6 +131,7 @@ export async function runMobileProgressiveSync(opts: {
       totalPages = data.pagination.pages;
       basicList.push(...data.releases);
       onProgress({ phase: 'list', completed: basicList.length, total: data.pagination.items, currentTitle: `Page ${page} / ${totalPages}` });
+      notify(isJa ? `一覧取得中 (${basicList.length}/${data.pagination.items})` : `Loading list (${basicList.length}/${data.pagination.items})`);
       page++;
       await sleep(1020);
     }
@@ -214,11 +230,13 @@ export async function runMobileProgressiveSync(opts: {
     if (batch.length >= 5 || i === pendingDetails.length - 1) {
       await upsertReleases(batch);
       batch = [];
-      if (detailsDone % 20 === 0 || i === pendingDetails.length - 1) {
+      // バックグラウンド中は WebGL 再構築を保留して省電力化し、復帰時に一括反映する
+      if ((detailsDone % 20 === 0 || i === pendingDetails.length - 1) && (typeof document === 'undefined' || !document.hidden)) {
         onDataUpdated([...allReleases], false);
       }
     }
     onProgress({ phase: 'details', completed: detailsDone, total: allReleases.length, currentTitle: rel.title });
+    notify(isJa ? `クレジット取得中 (${detailsDone}/${allReleases.length})` : `Syncing credits (${detailsDone}/${allReleases.length})`);
     await sleep(1030);
   }
 
@@ -253,16 +271,20 @@ export async function runMobileProgressiveSync(opts: {
     }
     await upsertReleases(targets);
     mastersDone++;
-    if (mastersDone % 20 === 0 || i === masterIds.length - 1) {
+    if ((mastersDone % 20 === 0 || i === masterIds.length - 1) && (typeof document === 'undefined' || !document.hidden)) {
       onDataUpdated([...allReleases], false);
     }
     onProgress({ phase: 'masters', completed: mastersDone, total: masterIds.length, currentTitle: `Master #${mid}` });
+    notify(isJa ? `オリジナル年を補完中 (${mastersDone}/${masterIds.length})` : `Resolving years (${mastersDone}/${masterIds.length})`);
     await sleep(1030);
   }
 
   saveSettings({ lastSyncedAt: new Date().toISOString() });
   onDataUpdated([...allReleases], false);
   onProgress({ phase: 'done', completed: allReleases.length, total: allReleases.length, currentTitle: 'Done' });
+  } finally {
+    await stopSyncKeepAlive();
+  }
 }
 
 export function buildDemoReleases(count = 160): StoredRelease[] {
