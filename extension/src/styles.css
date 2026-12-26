@@ -146,14 +146,48 @@ button { cursor: pointer; }
   gap: 8px;
 }
 
+.sp-graph-wrap {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+}
+
 .sp-graph-box {
   position: relative;
-  height: 270px;
-  border-radius: 12px;
+  height: 420px;
+  min-height: 200px;
+  max-height: 82vh;
+  border-radius: 12px 12px 4px 4px;
   overflow: hidden;
   border: 1px solid var(--border);
   background: var(--bg-canvas);
-  flex-shrink: 0;
+}
+
+.sp-resize-handle {
+  height: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: ns-resize;
+  user-select: none;
+  touch-action: none;
+  border-radius: 0 0 10px 10px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-top: none;
+  transition: background 0.15s;
+}
+
+.sp-resize-handle:hover,
+.sp-resize-handle.dragging {
+  background: var(--bg-hover);
+}
+
+.sp-resize-grip {
+  width: 44px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--border-strong);
 }
 
 .sp-metrics {

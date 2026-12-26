@@ -40,7 +40,40 @@ export function SidePanelApp() {
   const [systemLight, setSystemLight] = useState(
     () => window.matchMedia?.('(prefers-color-scheme: light)').matches ?? false
   );
+  const [graphHeight, setGraphHeight] = useState<number>(() => {
+    try {
+      const saved = Number(window.localStorage.getItem('kinkogs:spGraphHeight'));
+      if (Number.isFinite(saved) && saved >= 200 && saved <= 1200) return saved;
+    } catch { /* ignore */ }
+    return Math.round(Math.max(360, Math.min(540, window.innerHeight * 0.52)));
+  });
+  const [draggingResize, setDraggingResize] = useState(false);
   const lastDataVersionRef = useRef(0);
+
+  const startResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const startY = e.clientY;
+    const startH = graphHeight;
+    setDraggingResize(true);
+
+    const onMove = (ev: PointerEvent) => {
+      const maxH = Math.max(320, Math.round(window.innerHeight * 0.82));
+      const next = Math.max(200, Math.min(maxH, startH + (ev.clientY - startY)));
+      setGraphHeight(next);
+    };
+    const onUp = (ev: PointerEvent) => {
+      const maxH = Math.max(320, Math.round(window.innerHeight * 0.82));
+      const finalH = Math.max(200, Math.min(maxH, startH + (ev.clientY - startY)));
+      setDraggingResize(false);
+      try {
+        window.localStorage.setItem('kinkogs:spGraphHeight', String(finalH));
+      } catch { /* ignore */ }
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
 
   const resolvedTheme: 'dark' | 'light' =
     (settings?.themeMode ?? 'system') === 'system'
@@ -312,18 +345,29 @@ export function SidePanelApp() {
       {/* コレクション読み込み済み表示 */}
       {releases.length > 0 && (
         <>
-          {/* ミニインタラクティブグラフ */}
-          <div className="sp-graph-box">
-            <GraphView
-              nodes={graph.nodes}
-              edges={graph.edges}
-              selectedNodeId={selectedNodeId}
-              highlightIds={highlightIds}
-              labelSize={Math.min(16, fpCfg.labelSize)}
-              labelWeight={fpCfg.labelWeight}
-              resolvedTheme={resolvedTheme}
-              onSelectNode={setSelectedNodeId}
-            />
+          {/* ミニインタラクティブグラフ（下端ドラッグで縦に伸縮可） */}
+          <div className="sp-graph-wrap">
+            <div className="sp-graph-box" style={{ height: graphHeight }}>
+              <GraphView
+                nodes={graph.nodes}
+                edges={graph.edges}
+                selectedNodeId={selectedNodeId}
+                highlightIds={highlightIds}
+                labelSize={Math.min(16, fpCfg.labelSize)}
+                labelWeight={fpCfg.labelWeight}
+                resolvedTheme={resolvedTheme}
+                onSelectNode={setSelectedNodeId}
+              />
+            </div>
+            <div
+              className={`sp-resize-handle ${draggingResize ? 'dragging' : ''}`}
+              onPointerDown={startResize}
+              title="Drag to resize / ドラッグして高さ調整"
+              role="separator"
+              aria-orientation="horizontal"
+            >
+              <span className="sp-resize-grip" />
+            </div>
           </div>
 
           {/* 概要メトリクス */}
