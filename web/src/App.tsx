@@ -173,6 +173,7 @@ export function App() {
   // UIパネル状態
   const [controlsOpen, setControlsOpen] = useState(() => window.innerWidth > 900);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [nodeHistory, setNodeHistory] = useState<string[]>([]);
   const [focusRequest, setFocusRequest] = useState<{ nodeId: string; seq: number } | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
@@ -357,11 +358,37 @@ export function App() {
       .slice(0, 12);
   }, [searchQuery, graphData]);
 
+  const navigateToNode = useCallback((nodeId: string | null) => {
+    if (!nodeId) {
+      setSelectedNodeId(null);
+      setNodeHistory([]);
+      return;
+    }
+    setSelectedNodeId((prev) => {
+      if (prev && prev !== nodeId) {
+        setNodeHistory((h) => (h[h.length - 1] === prev ? h : [...h.slice(-29), prev]));
+      }
+      return nodeId;
+    });
+  }, []);
+
   const focusNode = useCallback((nodeId: string) => {
-    setSelectedNodeId(nodeId);
+    navigateToNode(nodeId);
     setRecOpen(false);
     seqRef.current += 1;
     setFocusRequest({ nodeId, seq: seqRef.current });
+  }, [navigateToNode]);
+
+  const handleBackNode = useCallback(() => {
+    setNodeHistory((prev) => {
+      if (prev.length === 0) return prev;
+      const targetId = prev[prev.length - 1];
+      setSelectedNodeId(targetId);
+      setRecOpen(false);
+      seqRef.current += 1;
+      setFocusRequest({ nodeId: targetId, seq: seqRef.current });
+      return prev.slice(0, -1);
+    });
   }, []);
 
   const handleToggleAxis = (axis: NodeType) => {
@@ -588,7 +615,7 @@ export function App() {
               setRecOpen(true);
               return;
             }
-            setSelectedNodeId(id);
+            navigateToNode(id);
             if (id) setRecOpen(false);
           }}
           focusRequest={focusRequest}
@@ -726,7 +753,12 @@ export function App() {
           allNodesById={nodesById}
           edges={graphData?.edges ?? []}
           unit={unit}
-          onClose={() => setSelectedNodeId(null)}
+          canGoBack={nodeHistory.length > 0}
+          onBack={handleBackNode}
+          onClose={() => {
+            setSelectedNodeId(null);
+            setNodeHistory([]);
+          }}
           onSelectNode={focusNode}
           onRecommendFromNode={(n) => openRecommendations('node', n)}
         />

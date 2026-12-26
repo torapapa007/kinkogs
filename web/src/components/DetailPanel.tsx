@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Disc3, ExternalLink, Sparkles, X, Heart } from 'lucide-react';
+import { ArrowLeft, Disc3, ExternalLink, Sparkles, X, Heart } from 'lucide-react';
 import {
   NODE_COLORS,
   PERSON_KIND_COLORS,
@@ -15,6 +15,8 @@ interface DetailPanelProps {
   allNodesById: Map<string, GraphNodeDTO>;
   edges: GraphEdgeDTO[];
   unit: CountUnit;
+  canGoBack?: boolean;
+  onBack?: () => void;
   onClose: () => void;
   onSelectNode: (id: string) => void;
   onRecommendFromNode: (node: GraphNodeDTO) => void;
@@ -34,6 +36,8 @@ export function DetailPanel({
   allNodesById,
   edges,
   unit,
+  canGoBack = false,
+  onBack,
   onClose,
   onSelectNode,
   onRecommendFromNode,
@@ -121,9 +125,16 @@ export function DetailPanel({
             </div>
           )}
         </div>
-        <button className="btn btn-ghost btn-sm" onClick={onClose} aria-label="閉じる">
-          <X size={16} />
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+          {canGoBack && onBack && (
+            <button className="btn btn-ghost btn-sm" onClick={onBack} title="前の要素へ戻る" aria-label="戻る">
+              <ArrowLeft size={16} />
+            </button>
+          )}
+          <button className="btn btn-ghost btn-sm" onClick={onClose} title="閉じる" aria-label="閉じる">
+            <X size={16} />
+          </button>
+        </div>
       </div>
 
       {/* このノード起点でおすすめ3枚 */}

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Copy, Check, ExternalLink, Palette, Pause, Play, Search, SlidersHorizontal, Sparkles, Trash2, X, Disc3 } from 'lucide-react';
+import { ArrowLeft, Copy, Check, ExternalLink, Palette, Pause, Play, Search, SlidersHorizontal, Sparkles, Trash2, X, Disc3 } from 'lucide-react';
 import {
   DEFAULT_PALETTE_ID,
   PALETTE_ELEMENT_KEYS,
@@ -66,6 +66,7 @@ export function App() {
   const [includeVarious, setIncludeVarious] = useState(false);
   const [filterOpen, setFilterOpen] = useState(false);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [nodeHistory, setNodeHistory] = useState<string[]>([]);
   const [focusRequest, setFocusRequest] = useState<{ nodeId: string; seq: number } | null>(null);
   const [recOpen, setRecOpen] = useState(false);
   const [recLoading, setRecLoading] = useState(false);
@@ -185,6 +186,35 @@ export function App() {
 
   const nodeById = useMemo(() => new Map(graph.nodes.map((n) => [n.id, n])), [graph.nodes]);
   const selectedNode: MobNode | null = selectedNodeId ? nodeById.get(selectedNodeId) ?? null : null;
+
+  const navigateToNode = (id: string | null, shouldFocus = false) => {
+    if (!id) {
+      setSelectedNodeId(null);
+      setNodeHistory([]);
+      return;
+    }
+    setSelectedNodeId((prev) => {
+      if (prev && prev !== id) {
+        setNodeHistory((h) => (h[h.length - 1] === prev ? h : [...h.slice(-29), prev]));
+      }
+      return id;
+    });
+    if (shouldFocus) {
+      focusSeqRef.current += 1;
+      setFocusRequest({ nodeId: id, seq: focusSeqRef.current });
+    }
+  };
+
+  const handleBackNode = () => {
+    setNodeHistory((prev) => {
+      if (prev.length === 0) return prev;
+      const targetId = prev[prev.length - 1];
+      setSelectedNodeId(targetId);
+      focusSeqRef.current += 1;
+      setFocusRequest({ nodeId: targetId, seq: focusSeqRef.current });
+      return prev.slice(0, -1);
+    });
+  };
 
   const runRecommendations = async (targetNode: MobNode | null, auto: boolean) => {
     setRecOpen(true);
@@ -391,7 +421,7 @@ export function App() {
         palette={livePaletteColors}
         focusRequest={focusRequest}
         onSelectNode={(id) => {
-          setSelectedNodeId(id);
+          navigateToNode(id);
           if (id) {
             setFilterOpen(false);
             setRecOpen(false);
@@ -411,7 +441,7 @@ export function App() {
           {searchResults.length > 0 && (
             <div style={{ position: 'absolute', top: 'calc(100% + 6px)', left: 0, right: 0, background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 10, padding: 4, zIndex: 40 }}>
               {searchResults.map((m) => (
-                <button key={m.id} className="chip-row" style={{ border: 'none', marginBottom: 2 }} onClick={() => { setSelectedNodeId(m.id); setSearch(''); setFilterOpen(false); setRecOpen(false); focusSeqRef.current += 1; setFocusRequest({ nodeId: m.id, seq: focusSeqRef.current }); }}>
+                <button key={m.id} className="chip-row" style={{ border: 'none', marginBottom: 2 }} onClick={() => { navigateToNode(m.id, true); setSearch(''); setFilterOpen(false); setRecOpen(false); }}>
                   <span>{m.label}</span>
                   <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>{m.weight}</span>
                 </button>
@@ -592,7 +622,14 @@ export function App() {
                 {t.connections}: {selectedNode.weight}
               </div>
             </div>
-            <button className="btn btn-sm" onClick={() => setSelectedNodeId(null)}><X size={16} /></button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+              {nodeHistory.length > 0 && (
+                <button className="btn btn-sm" onClick={handleBackNode} aria-label={t.back} title={t.back}>
+                  <ArrowLeft size={16} />
+                </button>
+              )}
+              <button className="btn btn-sm" onClick={() => { setSelectedNodeId(null); setNodeHistory([]); }} aria-label={t.close} title={t.close}><X size={16} /></button>
+            </div>
           </div>
           {selectedNode.type === 'work' && (
             selectedNode.coverUrl || selectedNode.thumbUrl
@@ -616,7 +653,7 @@ export function App() {
               <p className="section-h">{t.related}</p>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
                 {relatedNeighbors.map((n) => (
-                  <button key={n.id} className="chip-row" onClick={() => setSelectedNodeId(n.id)}>
+                  <button key={n.id} className="chip-row" onClick={() => navigateToNode(n.id, true)}>
                     <span>{n.label}</span><span style={{ color: 'var(--text-muted)', fontSize: 11 }}>{n.type}</span>
                   </button>
                 ))}
@@ -658,7 +695,14 @@ export function App() {
               <Sparkles size={17} color="#fde047" />
               <strong style={{ fontSize: 16 }}>{t.recTitle}</strong>
             </div>
-            <button className="btn btn-sm" onClick={() => { setRecOpen(false); setIsAutoSpotlight(false); }}><X size={16} /></button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              {selectedNode && (
+                <button className="btn btn-sm" onClick={() => { setRecOpen(false); setIsAutoSpotlight(false); }} aria-label={t.back} title={t.back}>
+                  <ArrowLeft size={16} />
+                </button>
+              )}
+              <button className="btn btn-sm" onClick={() => { setRecOpen(false); setIsAutoSpotlight(false); }} aria-label={t.close} title={t.close}><X size={16} /></button>
+            </div>
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
             {isAutoSpotlight && (
