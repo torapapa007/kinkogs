@@ -1,0 +1,35 @@
+{
+  "manifest_version": 3,
+  "name": "Kinkogs — Discogs Link Graph",
+  "version": "0.1.0",
+  "description": "Explore your Discogs collection as a dynamic link graph in Chrome's Side Panel or fullscreen.",
+  "permissions": [
+    "sidePanel",
+    "storage",
+    "tabs"
+  ],
+  "host_permissions": [
+    "https://api.discogs.com/*",
+    "https://www.discogs.com/*"
+  ],
+  "background": {
+    "service_worker": "service-worker.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "Open Kinkogs Side Panel",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
+  "icons": {
+    "16": "icons/icon-16.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  }
+}
