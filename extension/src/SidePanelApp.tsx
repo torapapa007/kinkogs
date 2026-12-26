@@ -13,15 +13,17 @@ import {
 import { buildDemoReleases, syncCollectionFromDiscogs, type SyncProgress } from './discogs';
 import { buildExtGraph, matchActiveDiscogsTab, type DiscogsTabMatch } from './graph';
 import { GraphView } from './components/GraphView';
+import { getMessages } from './i18n';
 
-const FONT_CONFIG: Record<FontPreset, { uiScale: number; labelSize: number; labelWeight: string; name: string }> = {
-  normal: { uiScale: 1, labelSize: 12, labelWeight: 'normal', name: '標準' },
-  large: { uiScale: 1.12, labelSize: 15, labelWeight: '500', name: '大' },
-  xlarge: { uiScale: 1.24, labelSize: 18, labelWeight: '600', name: '特大' },
-  xxlarge: { uiScale: 1.32, labelSize: 22, labelWeight: '800', name: '超特太' },
+const FONT_CONFIG: Record<FontPreset, { uiScale: number; labelSize: number; labelWeight: string; nameKey: 'fontNormal' | 'fontLarge' | 'fontXLarge' | 'fontXXLarge' }> = {
+  normal: { uiScale: 1, labelSize: 12, labelWeight: 'normal', nameKey: 'fontNormal' },
+  large: { uiScale: 1.12, labelSize: 15, labelWeight: '500', nameKey: 'fontLarge' },
+  xlarge: { uiScale: 1.24, labelSize: 18, labelWeight: '600', nameKey: 'fontXLarge' },
+  xxlarge: { uiScale: 1.32, labelSize: 22, labelWeight: '800', nameKey: 'fontXXLarge' },
 };
 
 export function SidePanelApp() {
+  const t = useMemo(() => getMessages(), []);
   const [settings, setSettings] = useState<ExtensionSettings | null>(null);
   const [releases, setReleases] = useState<StoredRelease[]>([]);
   const [showSettings, setShowSettings] = useState(false);
@@ -122,18 +124,18 @@ export function SidePanelApp() {
   const handleSync = async () => {
     setError(null);
     const u = username.trim();
-    const t = token.trim() || settings?.token || '';
-    if (!u || !t) {
-      setError('Discogs ユーザー名と Personal Access Token を入力してください。');
+    const tkn = token.trim() || settings?.token || '';
+    if (!u || !tkn) {
+      setError(t.missingCreds);
       return;
     }
     stopFlagRef.current = false;
     setSyncing(true);
     try {
-      await saveSettings({ username: u, token: t });
+      await saveSettings({ username: u, token: tkn });
       const fetched = await syncCollectionFromDiscogs(
         u,
-        t,
+        tkn,
         (p) => setSyncProgress(p),
         () => stopFlagRef.current
       );
@@ -171,35 +173,35 @@ export function SidePanelApp() {
         <button
           className="btn btn-sm"
           onClick={() => setShowSettings((v) => !v)}
-          title="設定・同期"
+          title={t.settings}
         >
-          <Settings size={14} /> 設定
+          <Settings size={14} /> {t.settings}
         </button>
       </header>
 
       {/* 「全画面で表示する」メインボタン */}
       <button className="btn btn-fullscreen" onClick={() => void handleOpenFullscreen()} disabled={releases.length === 0}>
         <Maximize2 size={16} />
-        全画面で表示する
+        {t.openFullscreen}
       </button>
 
       {/* 同期・設定カード */}
       {showSettings && (
         <section className="sp-card">
-          <p className="section-h">表示モード</p>
+          <p className="section-h">{t.themeMode}</p>
           <div className="segmented">
             <button className={settings?.themeMode === 'system' ? 'active' : ''} onClick={() => void updateTheme('system')}>
-              システム
+              {t.themeSystem}
             </button>
             <button className={settings?.themeMode === 'light' ? 'active' : ''} onClick={() => void updateTheme('light')}>
-              ライト
+              {t.themeLight}
             </button>
             <button className={settings?.themeMode === 'dark' ? 'active' : ''} onClick={() => void updateTheme('dark')}>
-              ダーク
+              {t.themeDark}
             </button>
           </div>
 
-          <p className="section-h" style={{ marginTop: 4 }}>文字サイズ</p>
+          <p className="section-h" style={{ marginTop: 4 }}>{t.fontSize}</p>
           <div className="segmented">
             {(['normal', 'large', 'xlarge', 'xxlarge'] as FontPreset[]).map((fp) => (
               <button
@@ -207,22 +209,22 @@ export function SidePanelApp() {
                 className={settings?.fontPreset === fp ? 'active' : ''}
                 onClick={() => void updateFont(fp)}
               >
-                {FONT_CONFIG[fp].name}
+                {t[FONT_CONFIG[fp].nameKey]}
               </button>
             ))}
           </div>
 
-          <p className="section-h" style={{ marginTop: 6 }}>Discogs 連携（サーバー不要）</p>
+          <p className="section-h" style={{ marginTop: 6 }}>{t.discogsSyncTitle}</p>
           <input
             className="text-input"
-            placeholder="Discogs ユーザー名"
+            placeholder={t.usernamePlaceholder}
             value={username}
             onChange={(e) => setUsername(e.target.value)}
           />
           <input
             className="text-input"
             type="password"
-            placeholder={settings?.token ? 'Token 設定済み（変更時のみ入力）' : 'Personal Access Token'}
+            placeholder={settings?.token ? t.tokenConfiguredPlaceholder : t.tokenPlaceholder}
             value={token}
             onChange={(e) => setToken(e.target.value)}
           />
@@ -232,7 +234,7 @@ export function SidePanelApp() {
           {syncing && syncProgress && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
               <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
-                {syncProgress.phase === 'list' ? '一覧取得' : syncProgress.phase === 'details' ? '詳細クレジット' : 'オリジナル年'}:{' '}
+                {syncProgress.phase === 'list' ? t.phaseList : syncProgress.phase === 'details' ? t.phaseDetails : t.phaseMasters}:{' '}
                 {syncProgress.completed} / {syncProgress.total || '?'}
               </div>
               <div className="progress-track">
@@ -250,15 +252,15 @@ export function SidePanelApp() {
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
             {syncing ? (
               <button className="btn btn-sm" onClick={() => { stopFlagRef.current = true; }}>
-                <Pause size={13} /> 中断
+                <Pause size={13} /> {t.stop}
               </button>
             ) : (
               <button className="btn btn-primary btn-sm" onClick={() => void handleSync()}>
-                <Play size={13} /> コレクション同期
+                <Play size={13} /> {t.syncCollection}
               </button>
             )}
             <button className="btn btn-sm" disabled={syncing} onClick={() => void handleLoadDemo()}>
-              <Sparkles size={13} color="#fde047" /> デモデータ（160枚）
+              <Sparkles size={13} color="#fde047" /> {t.loadDemo}
             </button>
           </div>
         </section>
@@ -284,14 +286,14 @@ export function SidePanelApp() {
           {/* 概要メトリクス */}
           <div className="sp-metrics">
             <div className="metric-box">
-              <div className="metric-label">コレクション</div>
+              <div className="metric-label">{t.collection}</div>
               <div className="metric-val">
-                {graph.totalReleases.toLocaleString()}枚
+                {graph.totalReleases.toLocaleString()}{t.discsSuffix}
                 {settings?.isDemo && <span style={{ fontSize: 10, color: '#fde047', marginLeft: 4 }}>DEMO</span>}
               </div>
             </div>
             <div className="metric-box">
-              <div className="metric-label">得意な年代</div>
+              <div className="metric-label">{t.peakEra}</div>
               <div className="metric-val" style={{ color: '#fb7185' }}>
                 {graph.peakEra ?? '—'}
               </div>
@@ -300,17 +302,17 @@ export function SidePanelApp() {
 
           {/* 現在開いている Discogs タブ照合結果 */}
           <section className="sp-card">
-            <p className="section-h">現在のタブとの繋がり</p>
+            <p className="section-h">{t.currentTabLinks}</p>
             {tabMatch.kind === 'other' ? (
               <div style={{ fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
                 <Disc3 size={13} style={{ verticalAlign: -2, marginRight: 4 }} />
-                `discogs.com` の作品・アーティスト・レーベルを開くと、あなたのコレクションとの繋がりがここに表示されます。
+                {t.openDiscogsHint}
               </div>
             ) : (
               <>
                 <div style={{ fontSize: 13, fontWeight: 700, lineHeight: 1.35 }}>{tabMatch.title}</div>
                 <div style={{ fontSize: 12, color: '#38bdf8' }}>
-                  関連する所持盤: {tabMatch.ownedMatches.length}枚
+                  {t.matchedOwned}: {tabMatch.ownedMatches.length}{t.discsSuffix}
                 </div>
                 {tabMatch.matchedHubs.map((h) => (
                   <button
@@ -329,7 +331,7 @@ export function SidePanelApp() {
           {/* 上位プロデューサー */}
           {graph.topProducers.length > 0 && (
             <section className="sp-card">
-              <p className="section-h">よく持つプロデューサー</p>
+              <p className="section-h">{t.topProducers}</p>
               {graph.topProducers.slice(0, 4).map((p) => (
                 <button
                   key={p.id}

@@ -41,7 +41,7 @@ Your Discogs username, Personal Access Token, and synced collection stay strictl
 `Visualizes a user's Discogs record collection as an interactive link graph inside Chrome's Side Panel and a dedicated full-screen tab.`
 
 **Primary Language** [REQUIRED]
-`Japanese` (or `English`)
+`English` (UI automatically displays Japanese when the browser locale is `ja`, and English for all other locales)
 
 ## Graphics & Assets
 
@@ -103,11 +103,12 @@ Upload: `exports/kinkogs-extension-v1.0.0.zip` (built exclusively from `extensio
 
 ```
 No Discogs account or API token is required to test this extension!
+The UI automatically adapts to the browser language (English by default, Japanese for `ja` locales).
 1. Click the Kinkogs icon in Chrome's toolbar to open the Side Panel.
-2. Click "設定" (Settings) → click "デモデータ（160枚）" (Load Demo Data).
+2. Click "Settings" → click "Demo Data (160)".
 3. The interactive link graph and collection insights populate immediately using bundled local demo data.
-4. Click "全画面で表示する" (Open Fullscreen) to test the dedicated fullscreen tab, and click the top-right "Back" button to return to the Side Panel.
-5. Theme mode (System / Light / Dark) and Font Size presets can be toggled inside Settings / the left filter drawer.
+4. Click "Open Fullscreen" to test the dedicated fullscreen tab, and click the top-right "Back" button to return to the Side Panel.
+5. Appearance (System / Light / Dark) and Text Size presets can be toggled inside Settings / the left filter drawer.
 
 This is an unofficial companion tool and is not affiliated with or endorsed by Discogs.
 All requests go directly from the user's browser to https://api.discogs.com only when the user explicitly initiates a sync with their own Personal Access Token.

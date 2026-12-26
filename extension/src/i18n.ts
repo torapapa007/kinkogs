@@ -1,0 +1,101 @@
+export type Lang = 'ja' | 'en';
+
+export function detectLang(): Lang {
+  const nav = typeof navigator !== 'undefined' ? navigator.language || '' : '';
+  return nav.toLowerCase().startsWith('ja') ? 'ja' : 'en';
+}
+
+const MESSAGES = {
+  ja: {
+    settings: '設定',
+    openFullscreen: '全画面で表示する',
+    themeMode: '表示モード',
+    themeSystem: 'システム',
+    themeLight: 'ライト',
+    themeDark: 'ダーク',
+    fontSize: '文字サイズ',
+    fontNormal: '標準',
+    fontLarge: '大',
+    fontXLarge: '特大',
+    fontXXLarge: '超特太',
+    discogsSyncTitle: 'Discogs 連携（サーバー不要）',
+    usernamePlaceholder: 'Discogs ユーザー名',
+    tokenPlaceholder: 'Personal Access Token',
+    tokenConfiguredPlaceholder: 'Token 設定済み（変更時のみ入力）',
+    missingCreds: 'Discogs ユーザー名と Personal Access Token を入力してください。',
+    phaseList: '一覧取得',
+    phaseDetails: '詳細クレジット',
+    phaseMasters: 'オリジナル年',
+    stop: '中断',
+    syncCollection: 'コレクション同期',
+    loadDemo: 'デモデータ（160枚）',
+    collection: 'コレクション',
+    discsSuffix: '枚',
+    peakEra: '得意な年代',
+    currentTabLinks: '現在のタブとの繋がり',
+    openDiscogsHint:
+      'discogs.com の作品・アーティスト・レーベルを開くと、あなたのコレクションとの繋がりがここに表示されます。',
+    matchedOwned: '関連する所持盤',
+    topProducers: 'よく持つプロデューサー',
+    filters: 'フィルタ',
+    searchPlaceholder: 'アーティスト・プロデューサー…',
+    axesTitle: '表示する軸',
+    axisPerson: '人物 (Artist/Producer)',
+    axisDecade: '年代',
+    axisLabel: 'レーベル',
+    axisStyle: 'スタイル',
+    axisWork: 'レコード盤',
+    showAllNodes: '全ノード展開（個別盤含む）',
+    showOtherCredits: 'エンジニア・演奏者等',
+    showVarious: 'Various Artists',
+  },
+  en: {
+    settings: 'Settings',
+    openFullscreen: 'Open Fullscreen',
+    themeMode: 'Appearance',
+    themeSystem: 'System',
+    themeLight: 'Light',
+    themeDark: 'Dark',
+    fontSize: 'Text Size',
+    fontNormal: 'Normal',
+    fontLarge: 'Large',
+    fontXLarge: 'X-Large',
+    fontXXLarge: 'XX-Bold',
+    discogsSyncTitle: 'Discogs Sync (No Server)',
+    usernamePlaceholder: 'Discogs username',
+    tokenPlaceholder: 'Personal Access Token',
+    tokenConfiguredPlaceholder: 'Token saved (enter to replace)',
+    missingCreds: 'Please enter both your Discogs username and Personal Access Token.',
+    phaseList: 'Fetching list',
+    phaseDetails: 'Fetching credits',
+    phaseMasters: 'Original years',
+    stop: 'Stop',
+    syncCollection: 'Sync Collection',
+    loadDemo: 'Demo Data (160)',
+    collection: 'Collection',
+    discsSuffix: '',
+    peakEra: 'Peak Era',
+    currentTabLinks: 'Current Tab Matches',
+    openDiscogsHint:
+      'Open any release, artist, or label page on discogs.com to see how it connects to your collection.',
+    matchedOwned: 'Related owned discs',
+    topProducers: 'Top Producers',
+    filters: 'Filters',
+    searchPlaceholder: 'Artist, producer…',
+    axesTitle: 'Axes',
+    axisPerson: 'People (Artist/Producer)',
+    axisDecade: 'Decade',
+    axisLabel: 'Label',
+    axisStyle: 'Style',
+    axisWork: 'Records',
+    showAllNodes: 'Show all nodes (incl. singles)',
+    showOtherCredits: 'Engineers & session credits',
+    showVarious: 'Various Artists',
+  },
+} as const;
+
+export type MessageDict = (typeof MESSAGES)['en'];
+
+export function getMessages(lang: Lang = detectLang()): Record<keyof MessageDict, string> {
+  return MESSAGES[lang];
+}

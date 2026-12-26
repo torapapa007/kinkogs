@@ -15,23 +15,25 @@ import {
 } from './storage';
 import { buildExtGraph, type ExtNodeType } from './graph';
 import { GraphView } from './components/GraphView';
+import { getMessages } from './i18n';
 
-const FONT_CONFIG: Record<FontPreset, { uiScale: number; labelSize: number; labelWeight: string; name: string }> = {
-  normal: { uiScale: 1, labelSize: 13, labelWeight: 'normal', name: '標準' },
-  large: { uiScale: 1.15, labelSize: 16, labelWeight: '500', name: '大' },
-  xlarge: { uiScale: 1.3, labelSize: 19, labelWeight: '600', name: '特大' },
-  xxlarge: { uiScale: 1.4, labelSize: 22, labelWeight: '800', name: '超特太' },
+const FONT_CONFIG: Record<FontPreset, { uiScale: number; labelSize: number; labelWeight: string; nameKey: 'fontNormal' | 'fontLarge' | 'fontXLarge' | 'fontXXLarge' }> = {
+  normal: { uiScale: 1, labelSize: 13, labelWeight: 'normal', nameKey: 'fontNormal' },
+  large: { uiScale: 1.15, labelSize: 16, labelWeight: '500', nameKey: 'fontLarge' },
+  xlarge: { uiScale: 1.3, labelSize: 19, labelWeight: '600', nameKey: 'fontXLarge' },
+  xxlarge: { uiScale: 1.4, labelSize: 22, labelWeight: '800', nameKey: 'fontXXLarge' },
 };
 
-const AXES_META: Array<{ id: ExtNodeType; label: string; color: string }> = [
-  { id: 'person', label: '人物 (Artist/Producer)', color: PERSON_KIND_COLORS.both },
-  { id: 'decade', label: '年代', color: NODE_COLORS.decade },
-  { id: 'label', label: 'レーベル', color: NODE_COLORS.label },
-  { id: 'style', label: 'スタイル', color: NODE_COLORS.style },
-  { id: 'work', label: 'レコード盤', color: NODE_COLORS.work },
+const AXES_META: Array<{ id: ExtNodeType; labelKey: 'axisPerson' | 'axisDecade' | 'axisLabel' | 'axisStyle' | 'axisWork'; color: string }> = [
+  { id: 'person', labelKey: 'axisPerson', color: PERSON_KIND_COLORS.both },
+  { id: 'decade', labelKey: 'axisDecade', color: NODE_COLORS.decade },
+  { id: 'label', labelKey: 'axisLabel', color: NODE_COLORS.label },
+  { id: 'style', labelKey: 'axisStyle', color: NODE_COLORS.style },
+  { id: 'work', labelKey: 'axisWork', color: NODE_COLORS.work },
 ];
 
 export function FullApp() {
+  const t = useMemo(() => getMessages(), []);
   const [settings, setSettings] = useState<ExtensionSettings | null>(null);
   const [releases, setReleases] = useState<StoredRelease[]>([]);
   const [returnState, setReturnState] = useState<SessionReturnState>({
@@ -161,14 +163,14 @@ export function FullApp() {
       <header className="full-topbar">
         <div className="glass-bar">
           <button className="btn btn-sm" onClick={() => setControlsOpen((v) => !v)}>
-            <SlidersHorizontal size={14} /> フィルタ
+            <SlidersHorizontal size={14} /> {t.filters}
           </button>
           <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
             <Search size={14} style={{ position: 'absolute', left: 9, color: 'var(--text-muted)' }} />
             <input
               className="text-input"
               style={{ paddingLeft: 28, width: 220 }}
-              placeholder="アーティスト・プロデューサー…"
+              placeholder={t.searchPlaceholder}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
@@ -204,7 +206,7 @@ export function FullApp() {
             )}
           </div>
           <span style={{ fontSize: 12, color: 'var(--text-secondary)', padding: '0 6px' }}>
-            {graph.totalReleases.toLocaleString()}枚
+            {graph.totalReleases.toLocaleString()}{t.discsSuffix}
             {settings?.isDemo && <span style={{ color: '#fde047', marginLeft: 5 }}>DEMO</span>}
           </span>
         </div>
@@ -220,22 +222,22 @@ export function FullApp() {
       {controlsOpen && (
         <aside className="full-left">
           <div>
-            <p className="section-h">表示モード</p>
+            <p className="section-h">{t.themeMode}</p>
             <div className="segmented">
               <button className={settings?.themeMode === 'system' ? 'active' : ''} onClick={() => void updateTheme('system')}>
-                システム
+                {t.themeSystem}
               </button>
               <button className={settings?.themeMode === 'light' ? 'active' : ''} onClick={() => void updateTheme('light')}>
-                ライト
+                {t.themeLight}
               </button>
               <button className={settings?.themeMode === 'dark' ? 'active' : ''} onClick={() => void updateTheme('dark')}>
-                ダーク
+                {t.themeDark}
               </button>
             </div>
           </div>
 
           <div>
-            <p className="section-h">文字サイズ</p>
+            <p className="section-h">{t.fontSize}</p>
             <div className="segmented">
               {(['normal', 'large', 'xlarge', 'xxlarge'] as FontPreset[]).map((fp) => (
                 <button
@@ -243,14 +245,14 @@ export function FullApp() {
                   className={settings?.fontPreset === fp ? 'active' : ''}
                   onClick={() => void updateFont(fp)}
                 >
-                  {FONT_CONFIG[fp].name}
+                  {t[FONT_CONFIG[fp].nameKey]}
                 </button>
               ))}
             </div>
           </div>
 
           <div>
-            <p className="section-h">表示する軸</p>
+            <p className="section-h">{t.axesTitle}</p>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
               {AXES_META.map((a) => {
                 const active = axes.includes(a.id);
@@ -261,7 +263,7 @@ export function FullApp() {
                     onClick={() => toggleAxis(a.id)}
                   >
                     <span className="dot" style={{ background: active ? a.color : '#64748b' }} />
-                    {a.label}
+                    {t[a.labelKey]}
                   </button>
                 );
               })}
@@ -270,22 +272,22 @@ export function FullApp() {
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12.5 }}>
             <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer' }}>
-              <span>全ノード展開（個別盤含む）</span>
+              <span>{t.showAllNodes}</span>
               <input type="checkbox" checked={showAll} onChange={() => setShowAll((v) => !v)} />
             </label>
             <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer' }}>
-              <span>エンジニア・演奏者等</span>
+              <span>{t.showOtherCredits}</span>
               <input type="checkbox" checked={includeOther} onChange={() => setIncludeOther((v) => !v)} />
             </label>
             <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer' }}>
-              <span>Various Artists</span>
+              <span>{t.showVarious}</span>
               <input type="checkbox" checked={includeVarious} onChange={() => setIncludeVarious((v) => !v)} />
             </label>
           </div>
 
           {graph.topProducers.length > 0 && (
             <div>
-              <p className="section-h">よく持つプロデューサー</p>
+              <p className="section-h">{t.topProducers}</p>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                 {graph.topProducers.slice(0, 6).map((p) => (
                   <button key={p.id} className="hub-chip" onClick={() => setSelectedNodeId(p.id)}>
