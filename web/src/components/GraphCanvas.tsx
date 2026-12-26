@@ -3,9 +3,9 @@ import Graph from 'graphology';
 import Sigma from 'sigma';
 import { Maximize2, Minus, Plus } from 'lucide-react';
 import {
-  EDGE_COLORS,
-  NODE_COLORS,
-  PERSON_KIND_COLORS,
+  getPaletteNodeColor,
+  hexToRgba,
+  type ElementColorPalette,
   type GraphEdgeDTO,
   type GraphNodeDTO,
   type RecommendationItemDTO,
@@ -20,6 +20,7 @@ interface GraphCanvasProps {
   labelSize: number;
   labelWeight: string;
   resolvedTheme: 'dark' | 'light';
+  palette: ElementColorPalette;
   recommendations: RecommendationItemDTO[];
   showRecommendations: boolean;
   onSelectNode: (id: string | null) => void;
@@ -119,11 +120,27 @@ function buildDriftParams(graph: Graph, targetNodeIds?: string[]): Map<string, D
   return map;
 }
 
-function getNodeColor(n: GraphNodeDTO): string {
-  if (n.type === 'person' && n.personKind) {
-    return PERSON_KIND_COLORS[n.personKind];
+function getEdgeBaseColor(palette: ElementColorPalette, category: GraphEdgeDTO['category']): string {
+  switch (category) {
+    case 'core_production': return hexToRgba(palette.producer, 0.42);
+    case 'label': return hexToRgba(palette.label, 0.30);
+    case 'year': return hexToRgba(palette.decade, 0.28);
+    case 'style': return hexToRgba(palette.style, 0.28);
+    case 'other_credit': return 'rgba(148, 163, 184, 0.25)';
+    case 'recommendation': return hexToRgba(palette.recommendation, 0.92);
+    default: return hexToRgba(palette.artist, 0.34);
   }
-  return NODE_COLORS[n.type];
+}
+
+function getEdgeFocusColor(palette: ElementColorPalette, category: GraphEdgeDTO['category']): string {
+  switch (category) {
+    case 'core_production': return hexToRgba(palette.producer, 0.92);
+    case 'label': return hexToRgba(palette.label, 0.86);
+    case 'year': return hexToRgba(palette.decade, 0.86);
+    case 'style': return hexToRgba(palette.style, 0.86);
+    case 'recommendation': return hexToRgba(palette.recommendation, 0.96);
+    default: return hexToRgba(palette.artist, 0.86);
+  }
 }
 
 function getNodeSize(n: GraphNodeDTO): number {
@@ -299,6 +316,7 @@ export function GraphCanvas({
   labelSize,
   labelWeight,
   resolvedTheme,
+  palette,
   recommendations,
   showRecommendations,
   onSelectNode,
@@ -313,6 +331,7 @@ export function GraphCanvas({
   const labelSizeRef = useRef(labelSize);
   const labelWeightRef = useRef(labelWeight);
   const isLightRef = useRef(resolvedTheme === 'light');
+  const paletteRef = useRef(palette);
   const onSelectRef = useRef(onSelectNode);
   const [computingLayout, setComputingLayout] = useState(false);
   const [dashedLines, setDashedLines] = useState<DashedOverlaySegment[]>([]);
@@ -324,6 +343,7 @@ export function GraphCanvas({
   labelSizeRef.current = labelSize;
   labelWeightRef.current = labelWeight;
   isLightRef.current = resolvedTheme === 'light';
+  paletteRef.current = palette;
   onSelectRef.current = onSelectNode;
 
   const recLinksRef = useRef<Array<{ recId: string; anchorId: string }>>([]);
@@ -345,17 +365,18 @@ export function GraphCanvas({
 
     nodes.forEach((n, idx) => {
       const pos = seedInitialPosition(idx, nodes.length, n.type);
+      const col = getPaletteNodeColor(paletteRef.current, n.type, n.personKind);
       graph.addNode(n.id, {
         label: n.label,
         x: pos.x,
         y: pos.y,
         size: getNodeSize(n),
-        color: getNodeColor(n),
+        color: col,
         nodeType: n.type,
         isHub: n.isHub,
         weight: n.weight,
         personKind: n.personKind,
-        baseColor: getNodeColor(n),
+        baseColor: col,
       });
     });
 
@@ -364,7 +385,7 @@ export function GraphCanvas({
       if (e.source !== e.target && graph.hasNode(e.source) && graph.hasNode(e.target)) {
         if (!graph.hasEdge(e.source, e.target)) {
           graph.addEdge(e.source, e.target, {
-            color: EDGE_COLORS[e.category] ?? 'rgba(148,163,184,0.2)',
+            color: getEdgeBaseColor(paletteRef.current, e.category),
             size: 0.7,
             category: e.category,
             isDerivedHub: false,
@@ -488,7 +509,7 @@ export function GraphCanvas({
           if (focusId && source !== focusId && target !== focusId) {
             res.color = isLightRef.current ? 'rgba(148, 163, 184, 0.14)' : 'rgba(51, 65, 85, 0.08)';
           } else if (focusId) {
-            res.color = 'rgba(56, 189, 248, 0.65)';
+            res.color = hexToRgba(paletteRef.current.artist, 0.68);
             res.size = 1.6;
           } else if (isLightRef.current) {
             res.color = 'rgba(100, 116, 139, 0.28)';
@@ -508,17 +529,7 @@ export function GraphCanvas({
 
         if (focusId && graph.hasNode(focusId)) {
           if (source === focusId || target === focusId) {
-            const cat = data.category;
-            res.color =
-              cat === 'core_production'
-                ? 'rgba(245, 158, 11, 0.92)'
-                : cat === 'label'
-                  ? 'rgba(52, 211, 153, 0.85)'
-                  : cat === 'year'
-                    ? 'rgba(251, 113, 133, 0.85)'
-                    : cat === 'style'
-                      ? 'rgba(129, 140, 248, 0.85)'
-                      : 'rgba(56, 189, 248, 0.85)';
+            res.color = getEdgeFocusColor(paletteRef.current, data.category as GraphEdgeDTO['category']);
             res.size = 1.8;
             res.hidden = false;
           } else {
@@ -700,6 +711,28 @@ export function GraphCanvas({
     renderer.refresh({ skipIndexation: true });
   }, [labelSize, labelWeight, resolvedTheme]);
 
+  // 2c. カラーパレット変更は再レイアウトなしで即座に全ノード・エッジへ反映
+  useEffect(() => {
+    const graph = graphRef.current;
+    const renderer = sigmaRef.current;
+    if (!graph || !renderer) return;
+    graph.forEachNode((id, attrs) => {
+      const col = getPaletteNodeColor(
+        palette,
+        attrs.nodeType as GraphNodeDTO['type'],
+        attrs.personKind as GraphNodeDTO['personKind']
+      );
+      graph.setNodeAttribute(id, 'color', col);
+      graph.setNodeAttribute(id, 'baseColor', col);
+    });
+    graph.forEachEdge((eid, attrs) => {
+      if (!attrs.isDerivedHub) {
+        graph.setEdgeAttribute(eid, 'color', getEdgeBaseColor(palette, attrs.category as GraphEdgeDTO['category']));
+      }
+    });
+    renderer.refresh({ skipIndexation: true });
+  }, [palette]);
+
   // 3. おすすめ仮ノードの追加・削除＋点線オーバーレイ座標更新
   useEffect(() => {
     const graph = graphRef.current;
@@ -741,16 +774,17 @@ export function GraphCanvas({
         const ry = cy + Math.sin(angle) * dist;
 
         if (!graph.hasNode(recId)) {
+          const recCol = paletteRef.current.recommendation;
           graph.addNode(recId, {
             label: `★ ${rec.title}`,
             x: rx,
             y: ry,
             size: 11,
-            color: '#fde047',
+            color: recCol,
             nodeType: 'recommendation',
             isHub: true,
             weight: 3,
-            baseColor: '#fde047',
+            baseColor: recCol,
             forceLabel: true,
           });
           addedRecIds.push(recId);
@@ -817,7 +851,7 @@ export function GraphCanvas({
               y1={s.y1}
               x2={s.x2}
               y2={s.y2}
-              stroke="#fde047"
+              stroke={palette.recommendation}
               strokeWidth={2}
               strokeOpacity={0.85}
               strokeDasharray="6 8"

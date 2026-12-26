@@ -51,7 +51,7 @@ npm run dev:web
 
 GitHub Releases から最新 APK を直接ダウンロードしてインストールできます。
 
-- **最新リリース**: [Kinkogs Android v1.0.4](https://github.com/torapapa007/kinkogs/releases/tag/v1.0.4)（`Kinkogs-v1.0.4.apk`）
+- **最新リリース**: [Kinkogs Android v1.0.5](https://github.com/torapapa007/kinkogs/releases/tag/v1.0.5)（`Kinkogs-v1.0.5.apk`）
 - `CapacitorHttp` で `https://api.discogs.com` へ直接通信し、データは端末内 `IndexedDB` に保存します。
 - デモデータ（160枚）内蔵、段階的バックグラウンド同期、日英自動切替、システム/ライト/ダーク、文字サイズ 4 段階（最大 `22px` 超特太）に対応。
 

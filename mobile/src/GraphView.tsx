@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import Graph from 'graphology';
 import Sigma from 'sigma';
-import { NODE_COLORS, PERSON_KIND_COLORS } from '@discogs-graph/shared';
+import { getPaletteNodeColor, hexToRgba, type ElementColorPalette } from '@discogs-graph/shared';
 import type { MobEdge, MobNode } from './graph';
 
 interface GraphViewProps {
@@ -12,6 +12,7 @@ interface GraphViewProps {
   labelSize: number;
   labelWeight: string;
   resolvedTheme: 'dark' | 'light';
+  palette: ElementColorPalette;
   focusRequest?: { nodeId: string; seq: number } | null;
   onSelectNode: (id: string | null) => void;
 }
@@ -85,11 +86,6 @@ function buildDriftParams(graph: Graph): Map<string, DriftParams> {
   return map;
 }
 
-function getColor(n: MobNode): string {
-  if (n.type === 'person' && n.personKind) return PERSON_KIND_COLORS[n.personKind];
-  return NODE_COLORS[n.type];
-}
-
 function getSize(n: MobNode): number {
   if (n.type === 'work') return 3.6;
   if (n.type === 'decade') return Math.min(18, 7 + Math.log2(1 + n.weight) * 2.2);
@@ -125,7 +121,7 @@ function buildHubEdges(nodes: MobNode[], edges: MobEdge[]) {
   });
 }
 
-export function GraphView({ nodes, edges, selectedNodeId, showAll, labelSize, labelWeight, resolvedTheme, focusRequest, onSelectNode }: GraphViewProps) {
+export function GraphView({ nodes, edges, selectedNodeId, showAll, labelSize, labelWeight, resolvedTheme, palette, focusRequest, onSelectNode }: GraphViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const sigmaRef = useRef<Sigma | null>(null);
   const graphRef = useRef<Graph | null>(null);
@@ -133,11 +129,13 @@ export function GraphView({ nodes, edges, selectedNodeId, showAll, labelSize, la
   const selectedRef = useRef(selectedNodeId);
   const showAllRef = useRef(showAll);
   const isLightRef = useRef(resolvedTheme === 'light');
+  const paletteRef = useRef(palette);
   const onSelectRef = useRef(onSelectNode);
 
   selectedRef.current = selectedNodeId;
   showAllRef.current = showAll;
   isLightRef.current = resolvedTheme === 'light';
+  paletteRef.current = palette;
   onSelectRef.current = onSelectNode;
 
   const hubEdges = useMemo(() => buildHubEdges(nodes, edges), [nodes, edges]);
@@ -156,8 +154,9 @@ export function GraphView({ nodes, edges, selectedNodeId, showAll, labelSize, la
         x: Math.cos(idx * golden) * r,
         y: Math.sin(idx * golden) * r,
         size: getSize(n),
-        color: getColor(n),
+        color: getPaletteNodeColor(paletteRef.current, n.type, n.personKind),
         nodeType: n.type,
+        personKind: n.personKind,
         isHub: n.isHub,
       });
     });
@@ -256,7 +255,7 @@ export function GraphView({ nodes, edges, selectedNodeId, showAll, labelSize, la
         if (data.isDerivedHub && showAllRef.current) { res.hidden = true; return res; }
         if (!data.isDerivedHub && !showAllRef.current && !focus) { res.hidden = true; return res; }
         if (focus && g.hasNode(focus)) {
-          if (s === focus || t === focus) { res.color = 'rgba(245,158,11,0.85)'; res.size = 1.8; res.hidden = false; }
+          if (s === focus || t === focus) { res.color = hexToRgba(paletteRef.current.producer, 0.88); res.size = 1.8; res.hidden = false; }
           else { res.color = isLightRef.current ? 'rgba(148,163,184,0.1)' : 'rgba(51,65,85,0.06)'; }
         } else {
           res.color = isLightRef.current ? 'rgba(100,116,139,0.25)' : 'rgba(148,163,184,0.20)';
@@ -347,12 +346,20 @@ export function GraphView({ nodes, edges, selectedNodeId, showAll, labelSize, la
 
   useEffect(() => {
     const r = sigmaRef.current;
-    if (!r) return;
+    const g = graphRef.current;
+    if (!r || !g) return;
     r.setSetting('labelSize', labelSize);
     r.setSetting('labelWeight', labelWeight);
     r.setSetting('labelColor', { color: resolvedTheme === 'light' ? '#0f172a' : '#f8fafc' });
+    g.forEachNode((id, attrs) => {
+      g.setNodeAttribute(
+        id,
+        'color',
+        getPaletteNodeColor(palette, attrs.nodeType as MobNode['type'], attrs.personKind as MobNode['personKind'])
+      );
+    });
     r.refresh({ skipIndexation: true });
-  }, [selectedNodeId, showAll, labelSize, labelWeight, resolvedTheme]);
+  }, [selectedNodeId, showAll, labelSize, labelWeight, resolvedTheme, palette]);
 
   return <div ref={containerRef} style={{ position: 'absolute', inset: 0, touchAction: 'none' }} />;
 }

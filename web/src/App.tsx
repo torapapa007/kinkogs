@@ -1,15 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SlidersHorizontal, Search, Sparkles, Disc3 } from 'lucide-react';
-import type {
-  ConfigStatusDTO,
-  CountUnit,
-  GraphNodeDTO,
-  GraphResponse,
-  NodeType,
-  RecommendationResponseDTO,
-  RecommendScope,
-  SyncStatusDTO,
-  YearBin,
+import {
+  DEFAULT_PALETTE_ID,
+  resolveActivePalette,
+  type ConfigStatusDTO,
+  type CountUnit,
+  type ElementColorPalette,
+  type GraphNodeDTO,
+  type GraphResponse,
+  type NamedColorPalette,
+  type NodeType,
+  type RecommendationResponseDTO,
+  type RecommendScope,
+  type SyncStatusDTO,
+  type YearBin,
 } from '@discogs-graph/shared';
 import { api, formatUnitShort } from './api';
 import { SyncScreen } from './components/SyncScreen';
@@ -61,6 +65,25 @@ function loadSavedIdleSpotlight(): boolean {
     // ignore storage errors
   }
   return true; // デフォルト ON
+}
+
+function loadSavedActivePaletteId(): string {
+  try {
+    return window.localStorage.getItem('discogs-graph:activePaletteId') || DEFAULT_PALETTE_ID;
+  } catch {
+    return DEFAULT_PALETTE_ID;
+  }
+}
+
+function loadSavedCustomPalettes(): NamedColorPalette[] {
+  try {
+    const raw = window.localStorage.getItem('discogs-graph:customPalettes');
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
 }
 
 export function App() {
@@ -165,6 +188,62 @@ export function App() {
   const [recExcludedIds, setRecExcludedIds] = useState<string[]>([]);
   const [idleSpotlight, setIdleSpotlight] = useState<boolean>(loadSavedIdleSpotlight);
   const [isAutoSpotlight, setIsAutoSpotlight] = useState(false);
+
+  // カラーパレット（Discogs Top 5 ジャンル＋名前付きカスタム保存）
+  const [activePaletteId, setActivePaletteId] = useState<string>(loadSavedActivePaletteId);
+  const [customPalettes, setCustomPalettes] = useState<NamedColorPalette[]>(loadSavedCustomPalettes);
+  const [livePaletteColors, setLivePaletteColors] = useState<ElementColorPalette>(() =>
+    resolveActivePalette(loadSavedActivePaletteId(), loadSavedCustomPalettes()).colors
+  );
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('discogs-graph:activePaletteId', activePaletteId);
+      window.localStorage.setItem('discogs-graph:customPalettes', JSON.stringify(customPalettes));
+    } catch {
+      // ignore storage errors
+    }
+  }, [activePaletteId, customPalettes]);
+
+  const handleSelectPalette = (id: string) => {
+    const resolved = resolveActivePalette(id, customPalettes);
+    setActivePaletteId(resolved.id);
+    setLivePaletteColors({ ...resolved.colors });
+  };
+
+  const handleChangeLiveColor = (key: keyof ElementColorPalette, hex: string) => {
+    setLivePaletteColors((prev) => ({ ...prev, [key]: hex }));
+  };
+
+  const handleSaveCustomPalette = (name: string, colors: ElementColorPalette) => {
+    const existing = customPalettes.find((p) => p.name.toLowerCase() === name.toLowerCase());
+    if (existing) {
+      const updated = customPalettes.map((p) =>
+        p.id === existing.id ? { ...p, name, colors: { ...colors } } : p
+      );
+      setCustomPalettes(updated);
+      setActivePaletteId(existing.id);
+    } else {
+      const newPal: NamedColorPalette = {
+        id: `custom:${Date.now()}`,
+        name,
+        colors: { ...colors },
+        isCustom: true,
+      };
+      setCustomPalettes((prev) => [...prev, newPal]);
+      setActivePaletteId(newPal.id);
+    }
+  };
+
+  const handleDeleteCustomPalette = (id: string) => {
+    const next = customPalettes.filter((p) => p.id !== id);
+    setCustomPalettes(next);
+    if (activePaletteId === id) {
+      const fallback = resolveActivePalette(DEFAULT_PALETTE_ID, next);
+      setActivePaletteId(fallback.id);
+      setLivePaletteColors({ ...fallback.colors });
+    }
+  };
 
   const seqRef = useRef(0);
   const fetchReqIdRef = useRef(0);
@@ -501,6 +580,7 @@ export function App() {
           labelSize={FONT_PRESET_CONFIG[fontPreset].graphLabelSize}
           labelWeight={FONT_PRESET_CONFIG[fontPreset].graphLabelWeight}
           resolvedTheme={resolvedTheme}
+          palette={livePaletteColors}
           recommendations={recData?.items ?? []}
           showRecommendations={recShowOnGraph && (recData?.items.length ?? 0) > 0}
           onSelectNode={(id) => {
@@ -611,6 +691,13 @@ export function App() {
         onChangeFontPreset={setFontPreset}
         themeMode={themeMode}
         onChangeThemeMode={setThemeMode}
+        activePaletteId={activePaletteId}
+        activePaletteColors={livePaletteColors}
+        customPalettes={customPalettes}
+        onSelectPalette={handleSelectPalette}
+        onSaveCustomPalette={handleSaveCustomPalette}
+        onDeleteCustomPalette={handleDeleteCustomPalette}
+        onChangeLiveColor={handleChangeLiveColor}
         includeVarious={includeVarious}
         onToggleVarious={() => setIncludeVarious((v) => !v)}
         includeOtherCredits={includeOtherCredits}

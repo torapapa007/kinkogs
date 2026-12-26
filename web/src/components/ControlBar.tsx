@@ -1,5 +1,15 @@
-import { X, RefreshCw, Database } from 'lucide-react';
-import { PERSON_KIND_COLORS, NODE_COLORS, type CountUnit, type GraphStats, type NodeType, type YearBin } from '@discogs-graph/shared';
+import { useState } from 'react';
+import { X, RefreshCw, Database, Palette, Trash2, Check } from 'lucide-react';
+import {
+  PALETTE_ELEMENT_KEYS,
+  PRESET_COLOR_PALETTES,
+  type CountUnit,
+  type ElementColorPalette,
+  type GraphStats,
+  type NamedColorPalette,
+  type NodeType,
+  type YearBin,
+} from '@discogs-graph/shared';
 
 export type FontPreset = 'normal' | 'large' | 'xlarge' | 'xxlarge';
 export type ThemeMode = 'system' | 'light' | 'dark';
@@ -17,6 +27,13 @@ interface ControlBarProps {
   onChangeFontPreset: (preset: FontPreset) => void;
   themeMode: ThemeMode;
   onChangeThemeMode: (mode: ThemeMode) => void;
+  activePaletteId: string;
+  activePaletteColors: ElementColorPalette;
+  customPalettes: NamedColorPalette[];
+  onSelectPalette: (id: string) => void;
+  onSaveCustomPalette: (name: string, colors: ElementColorPalette) => void;
+  onDeleteCustomPalette: (id: string) => void;
+  onChangeLiveColor: (key: keyof ElementColorPalette, hex: string) => void;
   includeVarious: boolean;
   onToggleVarious: () => void;
   includeOtherCredits: boolean;
@@ -35,12 +52,12 @@ interface ControlBarProps {
   onOpenSync: () => void;
 }
 
-const AXIS_META: Array<{ id: NodeType; label: string; color: string }> = [
-  { id: 'person', label: '人物 (Artist/Producer)', color: PERSON_KIND_COLORS.both },
-  { id: 'decade', label: '年代', color: NODE_COLORS.decade },
-  { id: 'label', label: 'レーベル', color: NODE_COLORS.label },
-  { id: 'style', label: 'スタイル', color: NODE_COLORS.style },
-  { id: 'work', label: 'レコード盤', color: NODE_COLORS.work },
+const AXIS_META: Array<{ id: NodeType; label: string }> = [
+  { id: 'person', label: '人物 (Artist/Producer)' },
+  { id: 'decade', label: '年代' },
+  { id: 'label', label: 'レーベル' },
+  { id: 'style', label: 'スタイル' },
+  { id: 'work', label: 'レコード盤' },
 ];
 
 export function ControlBar({
@@ -56,6 +73,13 @@ export function ControlBar({
   onChangeFontPreset,
   themeMode,
   onChangeThemeMode,
+  activePaletteId,
+  activePaletteColors,
+  customPalettes,
+  onSelectPalette,
+  onSaveCustomPalette,
+  onDeleteCustomPalette,
+  onChangeLiveColor,
   includeVarious,
   onToggleVarious,
   includeOtherCredits,
@@ -73,6 +97,9 @@ export function ControlBar({
   onSelectNode,
   onOpenSync,
 }: ControlBarProps) {
+  const [paletteEditorOpen, setPaletteEditorOpen] = useState(false);
+  const [customPaletteName, setCustomPaletteName] = useState('');
+
   if (!open) return null;
 
   const maxDist = Math.max(1, ...(stats?.yearDistribution.map((d) => d.count) ?? [1]));
@@ -121,12 +148,118 @@ export function ControlBar({
         </div>
       </div>
 
+      {/* カラーセット（Discogs Top 5 ジャンル＋カスタム保存） */}
+      <div>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+          <p className="section-heading" style={{ margin: 0, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+            <Palette size={12} /> カラーセット
+          </p>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            style={{ padding: '2px 7px', fontSize: 11 }}
+            onClick={() => setPaletteEditorOpen((v) => !v)}
+          >
+            {paletteEditorOpen ? '閉じる' : 'カスタム編集'}
+          </button>
+        </div>
+        <div className="axis-grid">
+          {[...PRESET_COLOR_PALETTES, ...customPalettes].map((pal) => {
+            const active = activePaletteId === pal.id;
+            return (
+              <div key={pal.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+                <button
+                  type="button"
+                  className={`axis-chip ${active ? 'active' : ''}`}
+                  onClick={() => onSelectPalette(pal.id)}
+                  title={pal.name}
+                  style={{ gap: 5 }}
+                >
+                  <span style={{ display: 'inline-flex', gap: 2 }}>
+                    <span className="dot" style={{ background: pal.colors.artist, width: 6, height: 6 }} />
+                    <span className="dot" style={{ background: pal.colors.producer, width: 6, height: 6 }} />
+                    <span className="dot" style={{ background: pal.colors.decade, width: 6, height: 6 }} />
+                    <span className="dot" style={{ background: pal.colors.label, width: 6, height: 6 }} />
+                  </span>
+                  <span>{pal.name}</span>
+                </button>
+                {pal.isCustom && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    style={{ padding: 3, borderRadius: 6 }}
+                    title={`「${pal.name}」を削除`}
+                    aria-label={`「${pal.name}」を削除`}
+                    onClick={() => onDeleteCustomPalette(pal.id)}
+                  >
+                    <Trash2 size={11} />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        {paletteEditorOpen && (
+          <div style={{ marginTop: 8, padding: 10, borderRadius: 10, background: 'var(--bg-input)', border: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+              {PALETTE_ELEMENT_KEYS.map((el) => (
+                <label
+                  key={el.key}
+                  style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, fontSize: 11.5, color: 'var(--text-secondary)', cursor: 'pointer' }}
+                >
+                  <span>{el.labelJa}</span>
+                  <input
+                    type="color"
+                    value={activePaletteColors[el.key]}
+                    onChange={(e) => onChangeLiveColor(el.key, e.target.value)}
+                    style={{ width: 26, height: 22, padding: 0, border: '1px solid var(--border)', borderRadius: 5, background: 'transparent', cursor: 'pointer' }}
+                  />
+                </label>
+              ))}
+            </div>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <input
+                type="text"
+                placeholder="カスタム名（例: 昭和ジャズ）"
+                value={customPaletteName}
+                onChange={(e) => setCustomPaletteName(e.target.value)}
+                style={{ flex: 1, minWidth: 0, padding: '6px 8px', borderRadius: 7, border: '1px solid var(--border)', background: 'var(--bg-surface)', color: 'var(--text-primary)', fontSize: 12 }}
+              />
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={!customPaletteName.trim()}
+                onClick={() => {
+                  const trimmed = customPaletteName.trim();
+                  if (!trimmed) return;
+                  onSaveCustomPalette(trimmed, activePaletteColors);
+                  setCustomPaletteName('');
+                }}
+              >
+                <Check size={12} /> 保存
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
       {/* 関係軸ON/OFF */}
       <div>
         <p className="section-heading">表示する軸</p>
         <div className="axis-grid">
           {AXIS_META.map((a) => {
             const active = axes.includes(a.id);
+            const dotColor =
+              a.id === 'person'
+                ? activePaletteColors.both
+                : a.id === 'decade'
+                  ? activePaletteColors.decade
+                  : a.id === 'label'
+                    ? activePaletteColors.label
+                    : a.id === 'style'
+                      ? activePaletteColors.style
+                      : activePaletteColors.work;
             return (
               <button
                 key={a.id}
@@ -134,7 +267,7 @@ export function ControlBar({
                 className={`axis-chip ${active ? 'active' : ''}`}
                 onClick={() => onToggleAxis(a.id)}
               >
-                <span className="dot" style={{ background: active ? a.color : '#475569' }} />
+                <span className="dot" style={{ background: active ? dotColor : '#475569' }} />
                 {a.label}
               </button>
             );
@@ -142,13 +275,13 @@ export function ControlBar({
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginTop: 8, fontSize: 10.5, color: 'var(--text-muted)' }}>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-            <span className="dot" style={{ background: PERSON_KIND_COLORS.artist, width: 7, height: 7 }} /> Artist
+            <span className="dot" style={{ background: activePaletteColors.artist, width: 7, height: 7 }} /> Artist
           </span>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-            <span className="dot" style={{ background: PERSON_KIND_COLORS.producer, width: 7, height: 7 }} /> Producer
+            <span className="dot" style={{ background: activePaletteColors.producer, width: 7, height: 7 }} /> Producer
           </span>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-            <span className="dot" style={{ background: PERSON_KIND_COLORS.both, width: 7, height: 7 }} /> 兼任
+            <span className="dot" style={{ background: activePaletteColors.both, width: 7, height: 7 }} /> 兼任
           </span>
         </div>
       </div>

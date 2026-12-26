@@ -1,3 +1,5 @@
+import { DEFAULT_PALETTE_ID, type NamedColorPalette } from '@discogs-graph/shared';
+
 export type ThemeMode = 'system' | 'light' | 'dark';
 export type FontPreset = 'normal' | 'large' | 'xlarge' | 'xxlarge';
 
@@ -31,6 +33,8 @@ export interface MobileSettings {
   themeMode: ThemeMode;
   fontPreset: FontPreset;
   idleSpotlight: boolean;
+  activePaletteId?: string;
+  customPalettes?: NamedColorPalette[];
   isDemo: boolean;
   lastSyncedAt: string | null;
 }
@@ -46,6 +50,8 @@ const DEFAULT_SETTINGS: MobileSettings = {
   themeMode: 'system',
   fontPreset: 'large',
   idleSpotlight: true,
+  activePaletteId: DEFAULT_PALETTE_ID,
+  customPalettes: [],
   isDemo: false,
   lastSyncedAt: null,
 };

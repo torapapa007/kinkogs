@@ -1,6 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Copy, Check, ExternalLink, Pause, Play, Search, SlidersHorizontal, Sparkles, X, Disc3 } from 'lucide-react';
-import { NODE_COLORS, PERSON_KIND_COLORS } from '@discogs-graph/shared';
+import { Copy, Check, ExternalLink, Palette, Pause, Play, Search, SlidersHorizontal, Sparkles, Trash2, X, Disc3 } from 'lucide-react';
+import {
+  DEFAULT_PALETTE_ID,
+  PALETTE_ELEMENT_KEYS,
+  PRESET_COLOR_PALETTES,
+  resolveActivePalette,
+  type ElementColorPalette,
+  type NamedColorPalette,
+} from '@discogs-graph/shared';
 import {
   getAllReleases,
   loadSettings,
@@ -64,6 +71,47 @@ export function App() {
   const [recLoading, setRecLoading] = useState(false);
   const [recResult, setRecResult] = useState<MobileRecResult | null>(null);
   const [isAutoSpotlight, setIsAutoSpotlight] = useState(false);
+  const [paletteEditorOpen, setPaletteEditorOpen] = useState(false);
+  const [customPaletteName, setCustomPaletteName] = useState('');
+  const activePaletteId = settings.activePaletteId ?? DEFAULT_PALETTE_ID;
+  const customPalettes = settings.customPalettes ?? [];
+  const [livePaletteColors, setLivePaletteColors] = useState<ElementColorPalette>(() =>
+    resolveActivePalette(settings.activePaletteId, settings.customPalettes).colors
+  );
+  const isJaUi = typeof navigator !== 'undefined' && (navigator.language || '').toLowerCase().startsWith('ja');
+
+  const handleSelectPalette = (id: string) => {
+    const resolved = resolveActivePalette(id, customPalettes);
+    setLivePaletteColors({ ...resolved.colors });
+    setSettings(saveSettings({ activePaletteId: resolved.id }));
+  };
+
+  const handleSaveCustomPalette = (name: string) => {
+    const existing = customPalettes.find((p) => p.name.toLowerCase() === name.toLowerCase());
+    let nextCustoms: NamedColorPalette[];
+    let nextId: string;
+    if (existing) {
+      nextCustoms = customPalettes.map((p) =>
+        p.id === existing.id ? { ...p, name, colors: { ...livePaletteColors } } : p
+      );
+      nextId = existing.id;
+    } else {
+      nextId = `custom:${Date.now()}`;
+      nextCustoms = [...customPalettes, { id: nextId, name, colors: { ...livePaletteColors }, isCustom: true }];
+    }
+    setSettings(saveSettings({ activePaletteId: nextId, customPalettes: nextCustoms }));
+    setCustomPaletteName('');
+  };
+
+  const handleDeleteCustomPalette = (id: string) => {
+    const nextCustoms = customPalettes.filter((p) => p.id !== id);
+    const nextId = activePaletteId === id ? DEFAULT_PALETTE_ID : activePaletteId;
+    if (activePaletteId === id) {
+      setLivePaletteColors({ ...resolveActivePalette(DEFAULT_PALETTE_ID, nextCustoms).colors });
+    }
+    setSettings(saveSettings({ activePaletteId: nextId, customPalettes: nextCustoms }));
+  };
+
   const [search, setSearch] = useState('');
   const [systemLight, setSystemLight] = useState(() => window.matchMedia?.('(prefers-color-scheme: light)').matches ?? false);
   const stopRef = useRef(false);
@@ -276,11 +324,11 @@ export function App() {
 
   const fpCfg = FONT_CONFIG[settings.fontPreset];
   const axesMeta: Array<{ id: MobNodeType; label: string; color: string }> = [
-    { id: 'person', label: t.person, color: PERSON_KIND_COLORS.both },
-    { id: 'decade', label: t.decade, color: NODE_COLORS.decade },
-    { id: 'label', label: t.label, color: NODE_COLORS.label },
-    { id: 'style', label: t.style, color: NODE_COLORS.style },
-    { id: 'work', label: t.work, color: NODE_COLORS.work },
+    { id: 'person', label: t.person, color: livePaletteColors.both },
+    { id: 'decade', label: t.decade, color: livePaletteColors.decade },
+    { id: 'label', label: t.label, color: livePaletteColors.label },
+    { id: 'style', label: t.style, color: livePaletteColors.style },
+    { id: 'work', label: t.work, color: livePaletteColors.work },
   ];
 
   const splashEl = splash !== 'hidden' && (
@@ -340,6 +388,7 @@ export function App() {
         labelSize={fpCfg.labelSize}
         labelWeight={fpCfg.labelWeight}
         resolvedTheme={resolvedTheme}
+        palette={livePaletteColors}
         focusRequest={focusRequest}
         onSelectNode={(id) => {
           setSelectedNodeId(id);
@@ -421,6 +470,84 @@ export function App() {
                 </button>
               ))}
             </div>
+          </div>
+          <div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+              <p className="section-h" style={{ margin: 0, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                <Palette size={13} /> {t.colorSet}
+              </p>
+              <button className="btn btn-sm" style={{ padding: '4px 9px', fontSize: 11.5 }} onClick={() => setPaletteEditorOpen((v) => !v)}>
+                {paletteEditorOpen ? t.closeEditor : t.customEdit}
+              </button>
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+              {[...PRESET_COLOR_PALETTES, ...customPalettes].map((pal) => {
+                const active = activePaletteId === pal.id;
+                return (
+                  <div key={pal.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+                    <button
+                      className={`axis-chip ${active ? 'active' : ''}`}
+                      onClick={() => handleSelectPalette(pal.id)}
+                      style={{ gap: 5 }}
+                    >
+                      <span style={{ display: 'inline-flex', gap: 2 }}>
+                        <span className="dot" style={{ background: pal.colors.artist, width: 6, height: 6 }} />
+                        <span className="dot" style={{ background: pal.colors.producer, width: 6, height: 6 }} />
+                        <span className="dot" style={{ background: pal.colors.decade, width: 6, height: 6 }} />
+                        <span className="dot" style={{ background: pal.colors.label, width: 6, height: 6 }} />
+                      </span>
+                      <span>{pal.name}</span>
+                    </button>
+                    {pal.isCustom && (
+                      <button
+                        className="btn btn-sm"
+                        style={{ padding: 5, borderRadius: 8 }}
+                        onClick={() => handleDeleteCustomPalette(pal.id)}
+                        aria-label={`Delete ${pal.name}`}
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            {paletteEditorOpen && (
+              <div style={{ marginTop: 8, padding: 10, borderRadius: 10, background: 'var(--bg-input)', border: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                  {PALETTE_ELEMENT_KEYS.filter((el) => el.key !== 'recommendation').map((el) => (
+                    <label key={el.key} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, fontSize: 12, color: 'var(--text-secondary)' }}>
+                      <span>{isJaUi ? el.labelJa : el.labelEn}</span>
+                      <input
+                        type="color"
+                        value={livePaletteColors[el.key]}
+                        onChange={(e) => setLivePaletteColors((prev) => ({ ...prev, [el.key]: e.target.value }))}
+                        style={{ width: 28, height: 24, padding: 0, border: '1px solid var(--border)', borderRadius: 6, background: 'transparent' }}
+                      />
+                    </label>
+                  ))}
+                </div>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <input
+                    className="text-input"
+                    style={{ padding: '7px 10px', fontSize: 12.5 }}
+                    placeholder={t.customNamePlaceholder}
+                    value={customPaletteName}
+                    onChange={(e) => setCustomPaletteName(e.target.value)}
+                  />
+                  <button
+                    className="btn btn-sm"
+                    disabled={!customPaletteName.trim()}
+                    onClick={() => {
+                      const trimmed = customPaletteName.trim();
+                      if (trimmed) handleSaveCustomPalette(trimmed);
+                    }}
+                  >
+                    <Check size={13} /> {t.savePalette}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
           <div>
             <p className="section-h">{t.axes}</p>
