@@ -1,18 +1,20 @@
-# Chrome Web Store Listing — Kinkogs — Discogs Link Graph
+# Chrome Web Store Listing — Kinkogs - Link Graph for Discogs
 
 > Last Updated: 2026-12-26
 
 ## Store Listing
 
 **Extension Name** [REQUIRED]
-`Kinkogs — Discogs Link Graph`
+`Kinkogs - Link Graph for Discogs`
 
 **Short Description** [REQUIRED]
-`Explore your Discogs collection as a dynamic link graph in Chrome's Side Panel or fullscreen.`
+`Explore your Discogs collection as a dynamic link graph in Side Panel or fullscreen. Unofficial tool.`
 
 **Detailed Description** [REQUIRED]
 ```
 Visualize your Discogs record collection as an interactive link graph right inside Chrome's Side Panel or in a full-screen view.
+
+Unofficial companion tool. Not affiliated with or endorsed by Discogs.
 
 Key features:
 Side Panel Companion — Open Kinkogs alongside Discogs pages to see how the release, artist, or label you are browsing connects to your own collection, including owned count, peak era, and shared producers.
@@ -29,7 +31,7 @@ How to use:
 4. Click "全画面で表示する" (Open Fullscreen) for the full constellation graph, and click "Back" to return to the Side Panel.
 
 Privacy:
-Your Discogs username, Personal Access Token, and synced collection stay strictly on your local device inside your browser storage. Kinkogs does not send your collection or token to any third-party server other than Discogs itself when syncing.
+Your Discogs username, Personal Access Token, and synced collection stay strictly on your local device inside your browser storage. Kinkogs does not operate any developer backend server and does not transmit your token or data to any third party other than Discogs itself (api.discogs.com) when syncing.
 ```
 
 **Category** [REQUIRED]
@@ -50,7 +52,7 @@ Your Discogs username, Personal Access Token, and synced collection stay strictl
 | Screenshot 2 [RECOMMENDED] | 1280×800 or 640×400 | ⬜ Capture from live Fullscreen Graph | |
 | Small Promo Tile [RECOMMENDED] | 440×280 | ⬜ Optional | |
 
-> Note: Concept mockups are not recommended for final CWS submission — take actual screenshots of the running extension on Chrome at `1280×800`.
+> Note: Capture actual screenshots from the running extension in Chrome (not mockups) at `1280×800`.
 
 ## Permissions Justification
 
@@ -58,13 +60,12 @@ Your Discogs username, Personal Access Token, and synced collection stay strictl
 |------------|------|---------------|
 | `sidePanel` | permissions | Opens the Kinkogs collection link graph companion panel in Chrome's Side Panel when the user clicks the toolbar icon, and reopens it when clicking "Back" from fullscreen view. |
 | `storage` | permissions | Stores the user's Discogs username, Personal Access Token, theme mode, font size preference, and temporary return-tab ID locally in the browser. |
-| `tabs` | permissions | Reads the active tab's URL and title so the Side Panel can match the currently viewed discogs.com release, master, artist, or label against the user's local collection and return to that tab from fullscreen view. |
-| `https://api.discogs.com/*` | host_permissions | Fetches the user's Discogs collection metadata, release credits (producers), and master original release years directly using the user-provided Personal Access Token. |
-| `https://www.discogs.com/*` | host_permissions | Matches currently viewed Discogs release, master, artist, and label pages in the Side Panel. |
+| `tabs` | permissions | Reads the active tab's URL and title in memory only so the Side Panel can match the currently viewed discogs.com release, master, artist, or label against the user's local collection and return to that tab from fullscreen view. Tab URLs are never stored or transmitted. |
+| `https://api.discogs.com/*` | host_permissions | Fetches the user's Discogs collection metadata, release credits (producers), and master original release years directly from the official Discogs API using the user-provided Personal Access Token. |
 
 ## Privacy & Data Use
 
-**Does the extension collect user data?** No (data is stored strictly locally on the user's device and communicated only directly between the user's browser and `api.discogs.com`).
+**Does the extension collect user data?** No (all data stays strictly locally in browser storage and is communicated only directly between the user's browser and `https://api.discogs.com` during sync).
 
 ### Data Use Certification
 - [x] Data is NOT sold to third parties
@@ -74,7 +75,8 @@ Your Discogs username, Personal Access Token, and synced collection stay strictl
 ## Privacy Policy
 
 **Privacy Policy URL** [REQUIRED]
-Host a simple static privacy policy page (e.g., via GitHub Pages or a public Markdown link in `torapapa007/kinkogs` once public) stating that all data stays locally in the user's browser and connects only to `api.discogs.com`.
+`PRIVACY.md` is prepared at the repository root. Once the repository is set to **Public** (or hosted via GitHub Pages), paste the live public URL:
+`https://github.com/torapapa007/kinkogs/blob/main/PRIVACY.md`
 
 ## Distribution
 
@@ -89,10 +91,24 @@ Host a simple static privacy policy page (e.g., via GitHub Pages or a public Mar
 
 ## Package ZIP
 
-Upload **ONLY** the built contents inside `extension/dist/` (already packaged as `exports/kinkogs-extension-v0.1.0.zip` — excludes `node_modules/`, `.git/`, source code, and `CHROMEWEBSTORE.md`).
+Upload: `exports/kinkogs-extension-v1.0.0.zip` (built exclusively from `extension/dist/` — excludes `node_modules/`, `.git/`, source code, and `CHROMEWEBSTORE.md`).
 
 ## Version History
 
 | Version | Date | Changes | Status |
 |---------|------|---------|--------|
-| 0.1.0 | 2026-12-26 | Initial MV3 release: Side Panel companion, Fullscreen graph with Back button, demo data, System/Light/Dark themes, 4 font sizes up to 22px bold | Draft |
+| 1.0.0 | 2026-12-26 | Initial public CWS package: trademark-safe name (`Kinkogs - Link Graph for Discogs`), minimized `host_permissions` (`api.discogs.com` only), Side Panel companion, Fullscreen graph with Back button, demo data, System/Light/Dark themes, 4 font sizes up to 22px bold | Ready to Submit |
+
+## Review Notes (Paste into CWS "Test instructions" field)
+
+```
+No Discogs account or API token is required to test this extension!
+1. Click the Kinkogs icon in Chrome's toolbar to open the Side Panel.
+2. Click "設定" (Settings) → click "デモデータ（160枚）" (Load Demo Data).
+3. The interactive link graph and collection insights populate immediately using bundled local demo data.
+4. Click "全画面で表示する" (Open Fullscreen) to test the dedicated fullscreen tab, and click the top-right "Back" button to return to the Side Panel.
+5. Theme mode (System / Light / Dark) and Font Size presets can be toggled inside Settings / the left filter drawer.
+
+This is an unofficial companion tool and is not affiliated with or endorsed by Discogs.
+All requests go directly from the user's browser to https://api.discogs.com only when the user explicitly initiates a sync with their own Personal Access Token.
+```
