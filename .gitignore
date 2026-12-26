@@ -12,6 +12,10 @@ exports/
 .DS_Store
 Thumbs.db
 mobile/android/local.properties
+mobile/android/keystore.properties
+*.jks
+*.keystore
+keystore.properties
 mobile/android/.gradle/
 mobile/android/build/
 mobile/android/app/build/
