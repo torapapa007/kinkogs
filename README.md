@@ -55,7 +55,7 @@ npm run dev:web
 
 Download and install the latest standalone Android APK directly from GitHub Releases:
 
-- **Latest Release**: [Kinkogs Android v1.0.3](https://github.com/torapapa007/kinkogs/releases/tag/v1.0.3) (`Kinkogs-v1.0.3.apk`)
+- **Latest Release**: [Kinkogs Android v1.0.4](https://github.com/torapapa007/kinkogs/releases/tag/v1.0.4) (`Kinkogs-v1.0.4.apk`)
 - Connects directly to `https://api.discogs.com` via `CapacitorHttp` and stores data locally in `IndexedDB`.
 - Includes built-in Demo Data (160 releases), progressive background credit syncing, automatic English/Japanese UI, System/Light/Dark modes, and 4 text sizes up to `22px` extra-bold.
 
