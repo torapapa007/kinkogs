@@ -1,4 +1,5 @@
-# Discogs Link Graph
+# Kinkogs
+Link Graph from Your Discogs Cellection
 
 自分の Discogs コレクションを使って、年代・アーティスト・プロデューサー・レーベル・スタイルの繋がりを **Obsidian 風の動的リンク関係図** として可視化するローカルアプリ（PC / Android / iOS PWA）です。
 
