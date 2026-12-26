@@ -34,6 +34,91 @@ interface DashedOverlaySegment {
   y2: number;
 }
 
+interface DriftParams {
+  baseX: number;
+  baseY: number;
+  ampX: number;
+  ampY: number;
+  freqX: number;
+  freqY: number;
+  phaseX: number;
+  phaseY: number;
+}
+
+/** ノードIDから決定論的な疑似乱数 [0, 1) を生成 */
+function hashToUnit(str: string, salt: number): number {
+  let h = 2166136261 ^ salt;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return ((h >>> 0) % 100000) / 100000;
+}
+
+/** 控えめで上品な不均衡浮遊パラメータをグラフ全体の広がりに合わせて算出 */
+function buildDriftParams(graph: Graph, targetNodeIds?: string[]): Map<string, DriftParams> {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  graph.forEachNode((_, attrs) => {
+    const x = attrs.x as number;
+    const y = attrs.y as number;
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  });
+  const span = Math.max(120, maxX - minX, maxY - minY);
+  const map = new Map<string, DriftParams>();
+
+  const register = (id: string) => {
+    if (!graph.hasNode(id)) return;
+    const attrs = graph.getNodeAttributes(id);
+    const t = attrs.nodeType as GraphNodeDTO['type'];
+    const r1 = hashToUnit(id, 11);
+    const r2 = hashToUnit(id, 29);
+    const r3 = hashToUnit(id, 47);
+    const r4 = hashToUnit(id, 71);
+    const r5 = hashToUnit(id, 97);
+    const r6 = hashToUnit(id, 131);
+
+    // 種別ごとに振幅と周期をずらし、全体が呼吸するような不均衡な動きにする
+    const ampScale =
+      t === 'decade'
+        ? 0.0085 + r1 * 0.005
+        : t === 'label' || t === 'style'
+          ? 0.007 + r1 * 0.005
+          : t === 'person'
+            ? 0.0065 + r1 * 0.0045
+            : t === 'recommendation'
+              ? 0.008 + r1 * 0.004
+              : 0.003 + r1 * 0.0035;
+
+    const ampYScale = ampScale * (0.65 + r2 * 0.65);
+    const freqX = 0.28 + r3 * 0.36; // 約 10〜22 秒周期
+    const freqY = 0.24 + r4 * 0.38;
+
+    map.set(id, {
+      baseX: attrs.x as number,
+      baseY: attrs.y as number,
+      ampX: span * ampScale,
+      ampY: span * ampYScale,
+      freqX,
+      freqY,
+      phaseX: r5 * Math.PI * 2,
+      phaseY: r6 * Math.PI * 2,
+    });
+  };
+
+  if (targetNodeIds) {
+    for (const id of targetNodeIds) register(id);
+  } else {
+    graph.forEachNode((id) => register(id));
+  }
+  return map;
+}
+
 function getNodeColor(n: GraphNodeDTO): string {
   if (n.type === 'person' && n.personKind) {
     return PERSON_KIND_COLORS[n.personKind];
@@ -242,6 +327,8 @@ export function GraphCanvas({
   onSelectRef.current = onSelectNode;
 
   const recLinksRef = useRef<Array<{ recId: string; anchorId: string }>>([]);
+  const driftRef = useRef<Map<string, DriftParams>>(new Map());
+  const driftReadyRef = useRef(false);
 
   // ハブ間派生エッジをメモ化
   const derivedHubEdges = useMemo(() => buildDerivedHubEdges(nodes, edges), [nodes, edges]);
@@ -506,6 +593,47 @@ export function GraphCanvas({
       type: 'module',
     });
 
+    let rafId = 0;
+    let lastFrameTime = 0;
+    const startTime = performance.now();
+    driftRef.current = new Map();
+    driftReadyRef.current = false;
+
+    const tickDrift = (now: number) => {
+      rafId = window.requestAnimationFrame(tickDrift);
+      if (document.hidden || !driftReadyRef.current) return;
+      if (now - lastFrameTime < 34) return; // 約 30fps で滑らかかつ省電力
+      lastFrameTime = now;
+
+      const t = (now - startTime) / 1000;
+      const focusId = hoveredRef.current ?? selectedRef.current;
+      const zoomedIn = cameraZoomedInRef.current;
+      const showAll = showAllRef.current;
+
+      graph.forEachNode((id, attrs) => {
+        const dp = driftRef.current.get(id);
+        if (!dp) return;
+        // ホバー中・選択中のノードはクリック／視認の邪魔をしないよう停止
+        if (id === focusId) {
+          if (attrs.x !== dp.baseX || attrs.y !== dp.baseY) {
+            graph.setNodeAttribute(id, 'x', dp.baseX);
+            graph.setNodeAttribute(id, 'y', dp.baseY);
+          }
+          return;
+        }
+        // 非表示中の work ノードは計算をスキップして軽量化
+        if (!showAll && !zoomedIn && !attrs.isHub && attrs.nodeType !== 'recommendation' && !focusId) {
+          return;
+        }
+        const nx = dp.baseX + Math.sin(t * dp.freqX + dp.phaseX) * dp.ampX;
+        const ny = dp.baseY + Math.cos(t * dp.freqY + dp.phaseY) * dp.ampY;
+        graph.setNodeAttribute(id, 'x', nx);
+        graph.setNodeAttribute(id, 'y', ny);
+      });
+
+      renderer.refresh({ skipIndexation: true });
+    };
+
     if (nodes.length > 1) {
       setComputingLayout(true);
       const layoutNodes = nodes.map((n) => ({
@@ -531,15 +659,24 @@ export function GraphCanvas({
             graph.setNodeAttribute(id, 'y', p.y);
           }
         });
+        driftRef.current = buildDriftParams(graph);
+        driftReadyRef.current = true;
         renderer.refresh();
         renderer.getCamera().animatedReset({ duration: 400 });
         setComputingLayout(false);
         updateDashedOverlay();
+        rafId = window.requestAnimationFrame(tickDrift);
       };
       worker.postMessage(msg);
+    } else if (nodes.length === 1) {
+      driftRef.current = buildDriftParams(graph);
+      driftReadyRef.current = true;
+      rafId = window.requestAnimationFrame(tickDrift);
     }
 
     return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      driftReadyRef.current = false;
       worker.terminate();
       renderer.kill();
       sigmaRef.current = null;
@@ -574,9 +711,13 @@ export function GraphCanvas({
     graph.forEachNode((id, attrs) => {
       if (attrs.nodeType === 'recommendation') toRemove.push(id);
     });
-    for (const id of toRemove) graph.dropNode(id);
+    for (const id of toRemove) {
+      graph.dropNode(id);
+      driftRef.current.delete(id);
+    }
 
     const nextLinks: Array<{ recId: string; anchorId: string }> = [];
+    const addedRecIds: string[] = [];
 
     if (showRecommendations && recommendations.length > 0) {
       recommendations.forEach((rec, idx) => {
@@ -612,12 +753,18 @@ export function GraphCanvas({
             baseColor: '#fde047',
             forceLabel: true,
           });
+          addedRecIds.push(recId);
         }
 
         for (const aid of validAnchors) {
           nextLinks.push({ recId, anchorId: aid });
         }
       });
+    }
+
+    if (addedRecIds.length > 0 && driftReadyRef.current) {
+      const recDrifts = buildDriftParams(graph, addedRecIds);
+      for (const [id, dp] of recDrifts.entries()) driftRef.current.set(id, dp);
     }
 
     recLinksRef.current = nextLinks;

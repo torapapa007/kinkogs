@@ -52,6 +52,17 @@ function loadSavedThemeMode(): ThemeMode {
   return 'system';
 }
 
+function loadSavedIdleSpotlight(): boolean {
+  try {
+    const v = window.localStorage.getItem('discogs-graph:idleSpotlight');
+    if (v === 'false') return false;
+    if (v === 'true') return true;
+  } catch {
+    // ignore storage errors
+  }
+  return true; // デフォルト ON
+}
+
 export function App() {
   const [view, setView] = useState<'loading' | 'sync' | 'graph'>('loading');
   const [previewMode, setPreviewMode] = useState(false);
@@ -152,9 +163,22 @@ export function App() {
   const [recLoading, setRecLoading] = useState(false);
   const [recError, setRecError] = useState<string | null>(null);
   const [recExcludedIds, setRecExcludedIds] = useState<string[]>([]);
+  const [idleSpotlight, setIdleSpotlight] = useState<boolean>(loadSavedIdleSpotlight);
+  const [isAutoSpotlight, setIsAutoSpotlight] = useState(false);
 
   const seqRef = useRef(0);
   const fetchReqIdRef = useRef(0);
+  const lastActivityRef = useRef(Date.now());
+  const lastSpotlightAtRef = useRef(0);
+  const lastSpotlightNodeIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('discogs-graph:idleSpotlight', String(idleSpotlight));
+    } catch {
+      // ignore storage errors
+    }
+  }, [idleSpotlight]);
 
   const activeYearMin = yearFilterActive ? yearRange.min : undefined;
   const activeYearMax = yearFilterActive ? yearRange.max : undefined;
@@ -303,6 +327,7 @@ export function App() {
   );
 
   const openRecommendations = (scopeOverride?: RecommendScope, nodeOverride?: GraphNodeDTO) => {
+    setIsAutoSpotlight(false);
     const targetNode = nodeOverride ?? selectedNode;
     const nextScope: RecommendScope =
       scopeOverride ?? (targetNode ? 'node' : yearFilterActive ? 'filter' : 'global');
@@ -315,6 +340,68 @@ export function App() {
       excludeIds: [],
     });
   };
+
+  // 無操作 1 分ごとのランダムフォーカス & おすすめ3枚自動提示
+  useEffect(() => {
+    if (view !== 'graph' || !idleSpotlight) return;
+
+    const markActive = () => {
+      lastActivityRef.current = Date.now();
+    };
+    let lastMoveStamp = 0;
+    const onPointerMove = () => {
+      const now = Date.now();
+      if (now - lastMoveStamp > 400) {
+        lastMoveStamp = now;
+        lastActivityRef.current = now;
+      }
+    };
+
+    window.addEventListener('pointerdown', markActive, { passive: true });
+    window.addEventListener('pointermove', onPointerMove, { passive: true });
+    window.addEventListener('wheel', markActive, { passive: true });
+    window.addEventListener('keydown', markActive, { passive: true });
+    window.addEventListener('touchstart', markActive, { passive: true });
+
+    const interval = window.setInterval(() => {
+      if (document.hidden || recLoading) return;
+      const now = Date.now();
+      if (now - Math.max(lastActivityRef.current, lastSpotlightAtRef.current) < 60_000) return;
+      const allNodes = graphData?.nodes ?? [];
+      if (allNodes.length === 0) return;
+
+      const workNodes = allNodes.filter((n) => n.type === 'work');
+      const pool = workNodes.length > 0 ? workNodes : allNodes;
+      const candidates =
+        pool.length > 1 ? pool.filter((n) => n.id !== lastSpotlightNodeIdRef.current) : pool;
+      const picked = candidates[Math.floor(Math.random() * candidates.length)];
+      if (!picked) return;
+
+      lastSpotlightAtRef.current = now;
+      lastSpotlightNodeIdRef.current = picked.id;
+      setSelectedNodeId(picked.id);
+      seqRef.current += 1;
+      setFocusRequest({ nodeId: picked.id, seq: seqRef.current });
+      setRecScope('node');
+      setRecExcludedIds([]);
+      setIsAutoSpotlight(true);
+      if (window.innerWidth <= 820) setControlsOpen(false);
+      void fetchRecommendations({
+        scope: 'node',
+        nodeId: picked.id,
+        excludeIds: [],
+      });
+    }, 2000);
+
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener('pointerdown', markActive);
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('wheel', markActive);
+      window.removeEventListener('keydown', markActive);
+      window.removeEventListener('touchstart', markActive);
+    };
+  }, [view, idleSpotlight, graphData, recLoading, fetchRecommendations]);
 
   const handleReroll = () => {
     const nextExcluded = [...recExcludedIds, ...(recData?.items.map((i) => i.id) ?? [])];
@@ -530,6 +617,11 @@ export function App() {
         onToggleOtherCredits={() => setIncludeOtherCredits((v) => !v)}
         showAllNodes={showAllNodes}
         onToggleShowAllNodes={() => setShowAllNodes((v) => !v)}
+        idleSpotlight={idleSpotlight}
+        onToggleIdleSpotlight={() => {
+          lastActivityRef.current = Date.now();
+          setIdleSpotlight((v) => !v);
+        }}
         yearMin={yearRange.min}
         yearMax={yearRange.max}
         boundsMin={bounds.min}
@@ -566,7 +658,11 @@ export function App() {
         hasYearFilter={yearFilterActive}
         yearRangeLabel={`${yearRange.min}–${yearRange.max}`}
         showOnGraph={recShowOnGraph}
-        onClose={() => setRecOpen(false)}
+        isAutoSpotlight={isAutoSpotlight}
+        onClose={() => {
+          setIsAutoSpotlight(false);
+          setRecOpen(false);
+        }}
         onChangeScope={handleChangeRecScope}
         onToggleVinylOnly={handleToggleVinylOnly}
         onToggleShowOnGraph={() => setRecShowOnGraph((v) => !v)}

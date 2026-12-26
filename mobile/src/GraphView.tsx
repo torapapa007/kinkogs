@@ -12,7 +12,77 @@ interface GraphViewProps {
   labelSize: number;
   labelWeight: string;
   resolvedTheme: 'dark' | 'light';
+  focusRequest?: { nodeId: string; seq: number } | null;
   onSelectNode: (id: string | null) => void;
+}
+
+interface DriftParams {
+  baseX: number;
+  baseY: number;
+  ampX: number;
+  ampY: number;
+  freqX: number;
+  freqY: number;
+  phaseX: number;
+  phaseY: number;
+}
+
+function hashToUnit(str: string, salt: number): number {
+  let h = 2166136261 ^ salt;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return ((h >>> 0) % 100000) / 100000;
+}
+
+function buildDriftParams(graph: Graph): Map<string, DriftParams> {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  graph.forEachNode((_, attrs) => {
+    const x = attrs.x as number;
+    const y = attrs.y as number;
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  });
+  const span = Math.max(120, maxX - minX, maxY - minY);
+  const map = new Map<string, DriftParams>();
+
+  graph.forEachNode((id, attrs) => {
+    const t = attrs.nodeType as MobNode['type'];
+    const r1 = hashToUnit(id, 11);
+    const r2 = hashToUnit(id, 29);
+    const r3 = hashToUnit(id, 47);
+    const r4 = hashToUnit(id, 71);
+    const r5 = hashToUnit(id, 97);
+    const r6 = hashToUnit(id, 131);
+
+    const ampScale =
+      t === 'decade'
+        ? 0.009 + r1 * 0.005
+        : t === 'label' || t === 'style'
+          ? 0.0075 + r1 * 0.005
+          : t === 'person'
+            ? 0.007 + r1 * 0.0045
+            : 0.003 + r1 * 0.0035;
+
+    const ampYScale = ampScale * (0.65 + r2 * 0.65);
+    map.set(id, {
+      baseX: attrs.x as number,
+      baseY: attrs.y as number,
+      ampX: span * ampScale,
+      ampY: span * ampYScale,
+      freqX: 0.28 + r3 * 0.36,
+      freqY: 0.24 + r4 * 0.38,
+      phaseX: r5 * Math.PI * 2,
+      phaseY: r6 * Math.PI * 2,
+    });
+  });
+  return map;
 }
 
 function getColor(n: MobNode): string {
@@ -55,9 +125,11 @@ function buildHubEdges(nodes: MobNode[], edges: MobEdge[]) {
   });
 }
 
-export function GraphView({ nodes, edges, selectedNodeId, showAll, labelSize, labelWeight, resolvedTheme, onSelectNode }: GraphViewProps) {
+export function GraphView({ nodes, edges, selectedNodeId, showAll, labelSize, labelWeight, resolvedTheme, focusRequest, onSelectNode }: GraphViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const sigmaRef = useRef<Sigma | null>(null);
+  const graphRef = useRef<Graph | null>(null);
+  const driftRef = useRef<Map<string, DriftParams>>(new Map());
   const selectedRef = useRef(selectedNodeId);
   const showAllRef = useRef(showAll);
   const isLightRef = useRef(resolvedTheme === 'light');
@@ -75,6 +147,7 @@ export function GraphView({ nodes, edges, selectedNodeId, showAll, labelSize, la
     if (!container || nodes.length === 0) return;
 
     const g = new Graph({ multi: false, allowSelfLoops: false, type: 'undirected' });
+    graphRef.current = g;
     const golden = 2.399963229728653;
     nodes.forEach((n, idx) => {
       const r = 100 + Math.sqrt(idx + 1) * 18;
@@ -84,6 +157,7 @@ export function GraphView({ nodes, edges, selectedNodeId, showAll, labelSize, la
         y: Math.sin(idx * golden) * r,
         size: getSize(n),
         color: getColor(n),
+        nodeType: n.type,
         isHub: n.isHub,
       });
     });
@@ -196,6 +270,39 @@ export function GraphView({ nodes, edges, selectedNodeId, showAll, labelSize, la
     renderer.on('clickStage', () => onSelectRef.current(null));
 
     const worker = new Worker(new URL('./layout.worker.ts', import.meta.url), { type: 'module' });
+    let rafId = 0;
+    let lastFrameTime = 0;
+    let driftReady = false;
+    const startTime = performance.now();
+    driftRef.current = new Map();
+
+    const tickDrift = (now: number) => {
+      rafId = window.requestAnimationFrame(tickDrift);
+      if (document.hidden || !driftReady) return;
+      if (now - lastFrameTime < 34) return;
+      lastFrameTime = now;
+
+      const t = (now - startTime) / 1000;
+      const focus = selectedRef.current;
+      const showAllNow = showAllRef.current;
+
+      g.forEachNode((id, attrs) => {
+        const dp = driftRef.current.get(id);
+        if (!dp) return;
+        if (id === focus) {
+          if (attrs.x !== dp.baseX || attrs.y !== dp.baseY) {
+            g.setNodeAttribute(id, 'x', dp.baseX);
+            g.setNodeAttribute(id, 'y', dp.baseY);
+          }
+          return;
+        }
+        if (!showAllNow && !attrs.isHub && !focus) return;
+        g.setNodeAttribute(id, 'x', dp.baseX + Math.sin(t * dp.freqX + dp.phaseX) * dp.ampX);
+        g.setNodeAttribute(id, 'y', dp.baseY + Math.cos(t * dp.freqY + dp.phaseY) * dp.ampY);
+      });
+      renderer.refresh({ skipIndexation: true });
+    };
+
     const lNodes = nodes.map((n) => ({ id: n.id, x: g.getNodeAttribute(n.id, 'x') as number, y: g.getNodeAttribute(n.id, 'y') as number, size: g.getNodeAttribute(n.id, 'size') as number }));
     const lEdges: Array<{ source: string; target: string }> = [];
     g.forEachEdge((_, __, source, target) => lEdges.push({ source, target }));
@@ -204,17 +311,39 @@ export function GraphView({ nodes, edges, selectedNodeId, showAll, labelSize, la
         const p = ev.data.positions[id];
         if (p) { g.setNodeAttribute(id, 'x', p.x); g.setNodeAttribute(id, 'y', p.y); }
       });
+      driftRef.current = buildDriftParams(g);
+      driftReady = true;
       renderer.refresh();
       renderer.getCamera().animatedReset({ duration: 300 });
+      rafId = window.requestAnimationFrame(tickDrift);
     };
     worker.postMessage({ nodes: lNodes, edges: lEdges, iterations: nodes.length > 1000 ? 45 : 85 });
 
     return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      driftReady = false;
       worker.terminate();
       renderer.kill();
       sigmaRef.current = null;
+      graphRef.current = null;
     };
   }, [nodes, edges, hubEdges]);
+
+  useEffect(() => {
+    if (!focusRequest) return;
+    const r = sigmaRef.current;
+    const g = graphRef.current;
+    if (!r || !g || !g.hasNode(focusRequest.nodeId)) return;
+    const dp = driftRef.current.get(focusRequest.nodeId);
+    if (dp) {
+      g.setNodeAttribute(focusRequest.nodeId, 'x', dp.baseX);
+      g.setNodeAttribute(focusRequest.nodeId, 'y', dp.baseY);
+    }
+    const pos = r.getNodeDisplayData(focusRequest.nodeId);
+    if (pos) {
+      r.getCamera().animate({ x: pos.x, y: pos.y, ratio: 0.45 }, { duration: 480 });
+    }
+  }, [focusRequest]);
 
   useEffect(() => {
     const r = sigmaRef.current;

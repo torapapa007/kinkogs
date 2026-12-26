@@ -20,7 +20,7 @@ export interface SyncProgress {
   error?: string | null;
 }
 
-async function discogsGet<T>(path: string, token: string): Promise<T> {
+export async function discogsGet<T>(path: string, token: string): Promise<T> {
   const url = `${API_BASE}${path}`;
   const headers: Record<string, string> = {
     Authorization: `Discogs token=${token}`,

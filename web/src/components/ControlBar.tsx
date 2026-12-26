@@ -23,6 +23,8 @@ interface ControlBarProps {
   onToggleOtherCredits: () => void;
   showAllNodes: boolean;
   onToggleShowAllNodes: () => void;
+  idleSpotlight: boolean;
+  onToggleIdleSpotlight: () => void;
   yearMin: number;
   yearMax: number;
   boundsMin: number;
@@ -60,6 +62,8 @@ export function ControlBar({
   onToggleOtherCredits,
   showAllNodes,
   onToggleShowAllNodes,
+  idleSpotlight,
+  onToggleIdleSpotlight,
   yearMin,
   yearMax,
   boundsMin,
@@ -232,6 +236,10 @@ export function ControlBar({
         <label className="toggle-row">
           <span>Various Artists を表示</span>
           <input type="checkbox" checked={includeVarious} onChange={onToggleVarious} />
+        </label>
+        <label className="toggle-row">
+          <span>無操作1分ごとにランダムフォーカス&amp;おすすめ</span>
+          <input type="checkbox" checked={idleSpotlight} onChange={onToggleIdleSpotlight} />
         </label>
       </div>
 

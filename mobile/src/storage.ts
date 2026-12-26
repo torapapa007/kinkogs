@@ -30,6 +30,7 @@ export interface MobileSettings {
   token: string;
   themeMode: ThemeMode;
   fontPreset: FontPreset;
+  idleSpotlight: boolean;
   isDemo: boolean;
   lastSyncedAt: string | null;
 }
@@ -44,6 +45,7 @@ const DEFAULT_SETTINGS: MobileSettings = {
   token: '',
   themeMode: 'system',
   fontPreset: 'large',
+  idleSpotlight: true,
   isDemo: false,
   lastSyncedAt: null,
 };

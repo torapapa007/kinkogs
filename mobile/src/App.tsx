@@ -14,6 +14,7 @@ import {
 import { buildDemoReleases, runMobileProgressiveSync, type SyncProgress } from './discogs';
 import { buildMobileGraph, type MobNode, type MobNodeType } from './graph';
 import { getMobileMessages } from './i18n';
+import { getMobileRecommendations, type MobileRecResult } from './recommender';
 import { GraphView } from './GraphView';
 
 const FONT_CONFIG: Record<FontPreset, { uiScale: number; labelSize: number; labelWeight: string; key: 'fontNormal' | 'fontLarge' | 'fontXLarge' | 'fontXXLarge' }> = {
@@ -58,9 +59,19 @@ export function App() {
   const [includeVarious, setIncludeVarious] = useState(false);
   const [filterOpen, setFilterOpen] = useState(false);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [focusRequest, setFocusRequest] = useState<{ nodeId: string; seq: number } | null>(null);
+  const [recOpen, setRecOpen] = useState(false);
+  const [recLoading, setRecLoading] = useState(false);
+  const [recResult, setRecResult] = useState<MobileRecResult | null>(null);
+  const [isAutoSpotlight, setIsAutoSpotlight] = useState(false);
   const [search, setSearch] = useState('');
   const [systemLight, setSystemLight] = useState(() => window.matchMedia?.('(prefers-color-scheme: light)').matches ?? false);
   const stopRef = useRef(false);
+  const focusSeqRef = useRef(0);
+  const lastActivityRef = useRef(Date.now());
+  const lastSpotlightAtRef = useRef(0);
+  const lastSpotlightNodeIdRef = useRef<string | null>(null);
+  const idleSpotlightEnabled = settings.idleSpotlight !== false;
 
   const resolvedTheme: 'dark' | 'light' =
     settings.themeMode === 'system' ? (systemLight ? 'light' : 'dark') : settings.themeMode;
@@ -100,6 +111,77 @@ export function App() {
 
   const nodeById = useMemo(() => new Map(graph.nodes.map((n) => [n.id, n])), [graph.nodes]);
   const selectedNode: MobNode | null = selectedNodeId ? nodeById.get(selectedNodeId) ?? null : null;
+
+  const runRecommendations = async (targetNode: MobNode | null, auto: boolean) => {
+    setRecOpen(true);
+    setFilterOpen(false);
+    setRecLoading(true);
+    setIsAutoSpotlight(auto);
+    try {
+      const res = await getMobileRecommendations({
+        releases,
+        anchorNode: targetNode,
+        token: settings.token,
+        isDemo: settings.isDemo,
+      });
+      setRecResult(res);
+    } finally {
+      setRecLoading(false);
+    }
+  };
+
+  // 無操作 1 分ごとのランダムフォーカス & おすすめ3枚自動提示（デフォルト ON）
+  useEffect(() => {
+    if (view !== 'graph' || !idleSpotlightEnabled) return;
+
+    const markActive = () => {
+      lastActivityRef.current = Date.now();
+    };
+    let lastMoveStamp = 0;
+    const onMove = () => {
+      const now = Date.now();
+      if (now - lastMoveStamp > 400) {
+        lastMoveStamp = now;
+        lastActivityRef.current = now;
+      }
+    };
+
+    window.addEventListener('pointerdown', markActive, { passive: true });
+    window.addEventListener('pointermove', onMove, { passive: true });
+    window.addEventListener('touchstart', markActive, { passive: true });
+    window.addEventListener('wheel', markActive, { passive: true });
+    window.addEventListener('keydown', markActive, { passive: true });
+
+    const interval = window.setInterval(() => {
+      if (document.hidden || recLoading) return;
+      const now = Date.now();
+      if (now - Math.max(lastActivityRef.current, lastSpotlightAtRef.current) < 60_000) return;
+      if (graph.nodes.length === 0) return;
+
+      const workNodes = graph.nodes.filter((n) => n.type === 'work');
+      const pool = workNodes.length > 0 ? workNodes : graph.nodes;
+      const candidates =
+        pool.length > 1 ? pool.filter((n) => n.id !== lastSpotlightNodeIdRef.current) : pool;
+      const picked = candidates[Math.floor(Math.random() * candidates.length)];
+      if (!picked) return;
+
+      lastSpotlightAtRef.current = now;
+      lastSpotlightNodeIdRef.current = picked.id;
+      setSelectedNodeId(picked.id);
+      focusSeqRef.current += 1;
+      setFocusRequest({ nodeId: picked.id, seq: focusSeqRef.current });
+      void runRecommendations(picked, true);
+    }, 2000);
+
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener('pointerdown', markActive);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('touchstart', markActive);
+      window.removeEventListener('wheel', markActive);
+      window.removeEventListener('keydown', markActive);
+    };
+  }, [view, idleSpotlightEnabled, graph.nodes, recLoading, releases, settings.token, settings.isDemo]);
 
   const isSyncing = progress.phase === 'list' || progress.phase === 'details' || progress.phase === 'masters';
   const hasUnfinished = !isSyncing && releases.length > 0 && !settings.isDemo && releases.some((r) => !r.creditsSynced);
@@ -232,15 +314,20 @@ export function App() {
         labelSize={fpCfg.labelSize}
         labelWeight={fpCfg.labelWeight}
         resolvedTheme={resolvedTheme}
+        focusRequest={focusRequest}
         onSelectNode={(id) => {
           setSelectedNodeId(id);
-          if (id) setFilterOpen(false);
+          if (id) {
+            setFilterOpen(false);
+            setRecOpen(false);
+            setIsAutoSpotlight(false);
+          }
         }}
       />
 
       {/* 上部バー */}
       <div className="topbar">
-        <button className="btn btn-sm" onClick={() => { setFilterOpen((v) => !v); setSelectedNodeId(null); }}>
+        <button className="btn btn-sm" onClick={() => { setFilterOpen((v) => !v); setSelectedNodeId(null); setRecOpen(false); }}>
           <SlidersHorizontal size={15} /> {t.filters}
         </button>
         <div style={{ position: 'relative', flex: 1 }}>
@@ -249,7 +336,7 @@ export function App() {
           {searchResults.length > 0 && (
             <div style={{ position: 'absolute', top: 'calc(100% + 6px)', left: 0, right: 0, background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 10, padding: 4, zIndex: 40 }}>
               {searchResults.map((m) => (
-                <button key={m.id} className="chip-row" style={{ border: 'none', marginBottom: 2 }} onClick={() => { setSelectedNodeId(m.id); setSearch(''); setFilterOpen(false); }}>
+                <button key={m.id} className="chip-row" style={{ border: 'none', marginBottom: 2 }} onClick={() => { setSelectedNodeId(m.id); setSearch(''); setFilterOpen(false); setRecOpen(false); focusSeqRef.current += 1; setFocusRequest({ nodeId: m.id, seq: focusSeqRef.current }); }}>
                   <span>{m.label}</span>
                   <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>{m.weight}</span>
                 </button>
@@ -257,6 +344,9 @@ export function App() {
             </div>
           )}
         </div>
+        <button className="btn btn-sm" onClick={() => void runRecommendations(selectedNode, false)} aria-label={t.recommend}>
+          <Sparkles size={15} color="#fde047" />
+        </button>
       </div>
 
       {/* バックグラウンド同期ピル */}
@@ -322,6 +412,7 @@ export function App() {
           <label className="chip-row"><span>{t.showAll}</span><input type="checkbox" checked={showAll} onChange={() => setShowAll((v) => !v)} /></label>
           <label className="chip-row"><span>{t.otherCredits}</span><input type="checkbox" checked={includeOther} onChange={() => setIncludeOther((v) => !v)} /></label>
           <label className="chip-row"><span>{t.various}</span><input type="checkbox" checked={includeVarious} onChange={() => setIncludeVarious((v) => !v)} /></label>
+          <label className="chip-row"><span>{t.idleSpotlight}</span><input type="checkbox" checked={idleSpotlightEnabled} onChange={() => { lastActivityRef.current = Date.now(); setSettings(saveSettings({ idleSpotlight: !idleSpotlightEnabled })); }} /></label>
           {graph.topProducers.length > 0 && (
             <div>
               <p className="section-h">{t.topProducers}</p>
@@ -339,7 +430,7 @@ export function App() {
       )}
 
       {/* 詳細ボトムシート */}
-      {selectedNode && !filterOpen && (
+      {selectedNode && !filterOpen && !recOpen && (
         <div className="bottom-sheet">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
             <div>
@@ -380,29 +471,99 @@ export function App() {
             </div>
           )}
           {selectedNode.discogsId && (
-            <a
-              className="btn"
-              style={{ textDecoration: 'none' }}
-              href={
-                selectedNode.type === 'person'
-                  ? `https://www.discogs.com/artist/${selectedNode.discogsId}`
-                  : selectedNode.type === 'label'
-                    ? `https://www.discogs.com/label/${selectedNode.discogsId}`
-                    : selectedNode.id.startsWith('work:m:')
-                      ? `https://www.discogs.com/master/${selectedNode.discogsId}`
-                      : `https://www.discogs.com/release/${selectedNode.discogsId}`
-              }
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              <ExternalLink size={14} /> {t.openDiscogs}
-            </a>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <button className="btn btn-primary" onClick={() => void runRecommendations(selectedNode, false)}>
+                <Sparkles size={14} /> {t.recommend}
+              </button>
+              <a
+                className="btn"
+                style={{ textDecoration: 'none' }}
+                href={
+                  selectedNode.type === 'person'
+                    ? `https://www.discogs.com/artist/${selectedNode.discogsId}`
+                    : selectedNode.type === 'label'
+                      ? `https://www.discogs.com/label/${selectedNode.discogsId}`
+                      : selectedNode.id.startsWith('work:m:')
+                        ? `https://www.discogs.com/master/${selectedNode.discogsId}`
+                        : `https://www.discogs.com/release/${selectedNode.discogsId}`
+                }
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <ExternalLink size={14} /> {t.openDiscogs}
+              </a>
+            </div>
           )}
         </div>
       )}
 
+      {/* おすすめ3枚ボトムシート */}
+      {recOpen && !filterOpen && (
+        <div className="bottom-sheet">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <Sparkles size={17} color="#fde047" />
+              <strong style={{ fontSize: 16 }}>{t.recTitle}</strong>
+            </div>
+            <button className="btn btn-sm" onClick={() => { setRecOpen(false); setIsAutoSpotlight(false); }}><X size={16} /></button>
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+            {isAutoSpotlight && (
+              <span style={{ fontSize: 11, fontWeight: 700, padding: '3px 8px', borderRadius: 999, background: 'rgba(253,224,71,0.16)', color: '#fde047', border: '1px solid rgba(253,224,71,0.4)' }}>
+                {t.recAutoBadge}
+              </span>
+            )}
+            <span style={{ fontSize: 11, padding: '3px 8px', borderRadius: 999, background: 'var(--bg-input)', color: 'var(--text-secondary)', border: '1px solid var(--border)' }}>
+              {t.recBasis}: {recResult?.basisLabel ?? selectedNode?.label ?? '—'}
+            </span>
+          </div>
+          {recResult?.isOfflineOrDemo && (
+            <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{t.recOfflineHint}</div>
+          )}
+          {recLoading ? (
+            <div style={{ padding: '18px 0', textAlign: 'center', color: 'var(--text-secondary)', fontSize: 13 }}>{t.recLoading}</div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {(recResult?.items ?? []).map((item) => {
+                const slotLabel = item.slot === 'classic' ? t.slotClassic : item.slot === 'producer_link' ? t.slotProducer : t.slotDiscovery;
+                const slotColor = item.slot === 'classic' ? '#38bdf8' : item.slot === 'producer_link' ? '#f59e0b' : '#34d399';
+                return (
+                  <a
+                    key={item.id}
+                    href={item.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{ textDecoration: 'none', color: 'inherit', display: 'flex', gap: 10, padding: 10, borderRadius: 12, background: 'var(--bg-input)', border: '1px solid var(--border)', alignItems: 'center' }}
+                  >
+                    {item.thumbUrl ? (
+                      <img src={item.thumbUrl} alt={item.title} style={{ width: 58, height: 58, objectFit: 'cover', borderRadius: 8, flexShrink: 0 }} />
+                    ) : (
+                      <div style={{ width: 58, height: 58, borderRadius: 8, background: 'rgba(148,163,184,0.14)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                        <Disc3 size={22} color={slotColor} />
+                      </div>
+                    )}
+                    <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
+                      <span style={{ fontSize: 10.5, fontWeight: 700, color: slotColor }}>{slotLabel}</span>
+                      <span style={{ fontSize: 13.5, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.title}</span>
+                      <span style={{ fontSize: 12, color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {item.artist}{item.year ? ` (${item.year})` : ''}
+                      </span>
+                      <span style={{ fontSize: 11, color: 'var(--text-muted)', lineHeight: 1.35 }}>{item.reason}</span>
+                    </div>
+                    <ExternalLink size={14} color="var(--text-muted)" />
+                  </a>
+                );
+              })}
+            </div>
+          )}
+          <button className="btn btn-sm" disabled={recLoading} onClick={() => void runRecommendations(selectedNode, false)}>
+            <Sparkles size={13} /> {t.recReroll}
+          </button>
+        </div>
+      )}
+
       {/* 右下常時表示 Kinkogs ロゴ */}
-      {!filterOpen && !selectedNode && (
+      {!filterOpen && !selectedNode && !recOpen && (
         <div className="brand-watermark"><img src="./kinkogs-logo.png" alt="Kinkogs" /></div>
       )}
 

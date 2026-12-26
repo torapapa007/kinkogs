@@ -19,6 +19,7 @@ interface RecommendPanelProps {
   hasYearFilter: boolean;
   yearRangeLabel: string;
   showOnGraph: boolean;
+  isAutoSpotlight?: boolean;
   onClose: () => void;
   onChangeScope: (scope: RecommendScope) => void;
   onToggleVinylOnly: () => void;
@@ -45,6 +46,7 @@ export function RecommendPanel({
   hasYearFilter,
   yearRangeLabel,
   showOnGraph,
+  isAutoSpotlight = false,
   onClose,
   onChangeScope,
   onToggleVinylOnly,
@@ -79,6 +81,7 @@ export function RecommendPanel({
       {/* 根拠スコープ・データ単位の常時明示ボックス（Q18/Q19 要件） */}
       <div className="rec-basis-box">
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+          {isAutoSpotlight && <span className="badge badge-rec">自動スポットライト</span>}
           <span className="badge badge-scope">根拠: {activeBasisText}</span>
           <span className="badge badge-unit">単位: {activeUnitText}</span>
           {vinylOnly && <span className="badge">Vinyl優先</span>}
