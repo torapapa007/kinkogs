@@ -30,6 +30,20 @@ declare namespace chrome {
     }
     const local: StorageArea;
     const session: StorageArea;
+    const onChanged: {
+      addListener(
+        callback: (
+          changes: Record<string, { oldValue?: unknown; newValue?: unknown }>,
+          areaName: string
+        ) => void
+      ): void;
+      removeListener(
+        callback: (
+          changes: Record<string, { oldValue?: unknown; newValue?: unknown }>,
+          areaName: string
+        ) => void
+      ): void;
+    };
   }
 
   namespace tabs {

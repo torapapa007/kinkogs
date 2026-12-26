@@ -20,6 +20,10 @@ export interface StoredRelease {
   styles: string[];
   genres: string[];
   credits: StoredCredit[];
+  /** true when GET /releases/{id} extraartists (producers) have been fetched */
+  creditsSynced?: boolean;
+  /** true when GET /masters/{id} original year has been resolved */
+  masterSynced?: boolean;
   isDemo?: boolean;
 }
 
@@ -31,6 +35,36 @@ export interface ExtensionSettings {
   isDemo: boolean;
   lastSyncedAt: string | null;
 }
+
+export interface BackgroundSyncStatus {
+  phase: 'idle' | 'list' | 'details' | 'masters' | 'paused' | 'done' | 'error';
+  running: boolean;
+  completed: number;
+  total: number;
+  detailsDone: number;
+  detailsTotal: number;
+  mastersDone: number;
+  mastersTotal: number;
+  currentTitle: string;
+  error: string | null;
+  dataVersion: number;
+  updatedAt: number;
+}
+
+export const DEFAULT_SYNC_STATUS: BackgroundSyncStatus = {
+  phase: 'idle',
+  running: false,
+  completed: 0,
+  total: 0,
+  detailsDone: 0,
+  detailsTotal: 0,
+  mastersDone: 0,
+  mastersTotal: 0,
+  currentTitle: '',
+  error: null,
+  dataVersion: 0,
+  updatedAt: 0,
+};
 
 const DB_NAME = 'kinkogs_ext_db';
 const DB_VERSION = 1;
@@ -72,6 +106,30 @@ export async function saveSettings(patch: Partial<ExtensionSettings>): Promise<E
   const next = { ...prev, ...patch };
   await chrome.storage.local.set({ kinkogsSettings: next });
   return next;
+}
+
+export async function loadSyncStatus(): Promise<BackgroundSyncStatus> {
+  const res = await chrome.storage.local.get('kinkogsSyncStatus');
+  return {
+    ...DEFAULT_SYNC_STATUS,
+    ...(res?.kinkogsSyncStatus as Partial<BackgroundSyncStatus> | undefined),
+  };
+}
+
+export async function saveSyncStatus(patch: Partial<BackgroundSyncStatus>): Promise<BackgroundSyncStatus> {
+  const prev = await loadSyncStatus();
+  const next: BackgroundSyncStatus = { ...prev, ...patch, updatedAt: Date.now() };
+  await chrome.storage.local.set({ kinkogsSyncStatus: next });
+  return next;
+}
+
+export async function loadSyncFlags(): Promise<{ stopRequested: boolean }> {
+  const res = await chrome.storage.local.get('kinkogsSyncStop');
+  return { stopRequested: Boolean(res?.kinkogsSyncStop) };
+}
+
+export async function setStopRequested(flag: boolean): Promise<void> {
+  await chrome.storage.local.set({ kinkogsSyncStop: flag });
 }
 
 export async function getAllReleases(): Promise<StoredRelease[]> {

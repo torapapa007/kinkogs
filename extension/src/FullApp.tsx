@@ -1,12 +1,15 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Search, SlidersHorizontal } from 'lucide-react';
 import { NODE_COLORS, PERSON_KIND_COLORS } from '@discogs-graph/shared';
 import {
   clearFocusNodeRequest,
+  DEFAULT_SYNC_STATUS,
   getAllReleases,
   getSessionReturnState,
   loadSettings,
+  loadSyncStatus,
   saveSettings,
+  type BackgroundSyncStatus,
   type ExtensionSettings,
   type FontPreset,
   type SessionReturnState,
@@ -48,6 +51,8 @@ export function FullApp() {
   const [controlsOpen, setControlsOpen] = useState(true);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
+  const [syncStatus, setSyncStatus] = useState<BackgroundSyncStatus>(DEFAULT_SYNC_STATUS);
+  const lastVersionRef = useRef(0);
   const [systemLight, setSystemLight] = useState(
     () => window.matchMedia?.('(prefers-color-scheme: light)').matches ?? false
   );
@@ -74,14 +79,17 @@ export function FullApp() {
 
   useEffect(() => {
     (async () => {
-      const [cfg, rels, ret, curTab] = await Promise.all([
+      const [cfg, rels, ret, curTab, st] = await Promise.all([
         loadSettings(),
         getAllReleases(),
         getSessionReturnState(),
         chrome.tabs.getCurrent(),
+        loadSyncStatus(),
       ]);
       setSettings(cfg);
       setReleases(rels);
+      setSyncStatus(st);
+      lastVersionRef.current = st.dataVersion;
       setReturnState({
         ...ret,
         returnWindowId: ret.returnWindowId ?? curTab?.windowId ?? null,
@@ -91,6 +99,21 @@ export function FullApp() {
         await clearFocusNodeRequest();
       }
     })();
+
+    const onStorageChange = (
+      changes: Record<string, { newValue?: unknown }>,
+      areaName: string
+    ) => {
+      if (areaName !== 'local' || !changes.kinkogsSyncStatus?.newValue) return;
+      const next = changes.kinkogsSyncStatus.newValue as BackgroundSyncStatus;
+      setSyncStatus(next);
+      if (next.dataVersion > lastVersionRef.current) {
+        lastVersionRef.current = next.dataVersion;
+        void getAllReleases().then(setReleases);
+      }
+    };
+    chrome.storage.onChanged.addListener(onStorageChange);
+    return () => chrome.storage.onChanged.removeListener(onStorageChange);
   }, []);
 
   const graph = useMemo(
@@ -208,6 +231,11 @@ export function FullApp() {
           <span style={{ fontSize: 12, color: 'var(--text-secondary)', padding: '0 6px' }}>
             {graph.totalReleases.toLocaleString()}{t.discsSuffix}
             {settings?.isDemo && <span style={{ color: '#fde047', marginLeft: 5 }}>DEMO</span>}
+            {syncStatus.running && syncStatus.total > 0 && (
+              <span style={{ color: '#38bdf8', marginLeft: 8 }}>
+                {syncStatus.phase === 'masters' ? t.bgMasters : t.bgCredits} {syncStatus.completed}/{syncStatus.total}
+              </span>
+            )}
           </span>
         </div>
 

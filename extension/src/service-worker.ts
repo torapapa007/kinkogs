@@ -1,5 +1,7 @@
 // Kinkogs MV3 Service Worker
-// 状態はグローバル変数に保持せず、chrome.storage のみを使用します。
+// 状態はグローバル変数に保持せず、chrome.storage / IndexedDB のみを使用します。
+import { runProgressiveSync } from './discogs';
+import { setStopRequested } from './storage';
 
 chrome.sidePanel
   .setPanelBehavior({ openPanelOnActionClick: true })
@@ -33,6 +35,21 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       if (typeof tabId === 'number') {
         await chrome.tabs.remove(tabId);
       }
+      sendResponse({ ok: true });
+    })();
+    return true;
+  }
+
+  if (message?.type === 'START_BG_SYNC') {
+    const resumeOnly = Boolean(message.resumeOnly);
+    void runProgressiveSync(resumeOnly);
+    sendResponse({ ok: true });
+    return false;
+  }
+
+  if (message?.type === 'PAUSE_BG_SYNC') {
+    (async () => {
+      await setStopRequested(true);
       sendResponse({ ok: true });
     })();
     return true;

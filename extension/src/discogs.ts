@@ -1,15 +1,20 @@
 import { classifyExtraArtistRole, cleanDiscogsName } from '@discogs-graph/shared';
-import type { StoredCredit, StoredRelease } from './storage';
+import {
+  getAllReleases,
+  loadSettings,
+  loadSyncFlags,
+  loadSyncStatus,
+  replaceAllReleases,
+  saveSettings,
+  saveSyncStatus,
+  setStopRequested,
+  upsertReleases,
+  type StoredCredit,
+  type StoredRelease,
+} from './storage';
 
 const API_BASE = 'https://api.discogs.com';
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-export interface SyncProgress {
-  phase: 'list' | 'details' | 'masters' | 'done';
-  completed: number;
-  total: number;
-  currentTitle: string;
-}
 
 async function discogsFetch<T>(path: string, token: string): Promise<T> {
   const url = `${API_BASE}${path}`;
@@ -29,7 +34,7 @@ async function discogsFetch<T>(path: string, token: string): Promise<T> {
     }
     return (await res.json()) as T;
   }
-  throw new Error('Discogs API レート制限のため取得に失敗しました。');
+  throw new Error('Discogs API rate limit exceeded.');
 }
 
 interface CollectionPage {
@@ -64,142 +69,309 @@ interface ReleaseDetail {
   styles?: string[];
 }
 
-export async function syncCollectionFromDiscogs(
-  username: string,
-  token: string,
-  onProgress: (p: SyncProgress) => void,
-  shouldStop: () => boolean
-): Promise<StoredRelease[]> {
-  const basicList: CollectionPage['releases'] = [];
-  let page = 1;
-  let totalPages = 1;
-
-  while (page <= totalPages) {
-    if (shouldStop()) throw new Error('同期を中断しました');
-    const data = await discogsFetch<CollectionPage>(
-      `/users/${encodeURIComponent(username)}/collection/folders/0/releases?page=${page}&per_page=100&sort=added&sort_order=desc`,
-      token
-    );
-    totalPages = data.pagination.pages;
-    basicList.push(...data.releases);
-    onProgress({
-      phase: 'list',
-      completed: basicList.length,
-      total: data.pagination.items,
-      currentTitle: `一覧ページ ${page} / ${totalPages}`,
+/**
+ * 段階的バックグラウンド同期:
+ * 1) 一覧(list)完了直後に IndexedDB へ全件保存 → グラフが数秒〜十数秒で即表示される！
+ * 2) その後、詳細クレジット(details)とオリジナル年(masters)をバックグラウンドで少しずつ補完し、
+ *    サイドパネルを閉じても Service Worker 内で継続・中断/再開が可能。
+ */
+export async function runProgressiveSync(resumeOnly: boolean): Promise<void> {
+  const settings = await loadSettings();
+  const { username, token } = settings;
+  if (!username || !token) {
+    await saveSyncStatus({
+      phase: 'error',
+      running: false,
+      error: 'Discogs credentials are missing.',
     });
-    page++;
-    await sleep(1050);
+    return;
   }
 
-  // 詳細クレジット（プロデューサー等）を1枚ずつ取得（重複release_idは除外）
-  const uniqueIds = [...new Set(basicList.map((r) => r.basic_information.id))];
-  const basicMap = new Map(basicList.map((r) => [r.basic_information.id, r.basic_information]));
-  const releases: StoredRelease[] = [];
-  const masterYearCache = new Map<number, number | null>();
+  await setStopRequested(false);
+  const currentStatus = await loadSyncStatus();
+  let dataVersion = currentStatus.dataVersion;
 
-  for (let i = 0; i < uniqueIds.length; i++) {
-    if (shouldStop()) throw new Error('同期を中断しました');
-    const rid = uniqueIds[i];
-    const basic = basicMap.get(rid)!;
-    onProgress({
-      phase: 'details',
-      completed: i + 1,
-      total: uniqueIds.length,
-      currentTitle: basic.title,
-    });
+  try {
+    let allReleases = await getAllReleases();
 
-    try {
-      const detail = await discogsFetch<ReleaseDetail>(`/releases/${rid}`, token);
-      const credits: StoredCredit[] = [];
-      for (const a of detail.artists ?? basic.artists ?? []) {
-        if (!a.id) continue;
-        credits.push({
-          discogsId: a.id,
-          name: cleanDiscogsName(a.name),
-          entityType: 'person',
-          category: 'primary_artist',
-          roleRaw: 'Artist',
-        });
-      }
-      for (const ea of detail.extraartists ?? []) {
-        if (!ea.id || !ea.role) continue;
-        credits.push({
-          discogsId: ea.id,
-          name: cleanDiscogsName(ea.name),
-          entityType: 'person',
-          category: classifyExtraArtistRole(ea.role),
-          roleRaw: ea.role.trim(),
-        });
-      }
-      for (const l of detail.labels ?? basic.labels ?? []) {
-        if (!l.id) continue;
-        credits.push({
-          discogsId: l.id,
-          name: cleanDiscogsName(l.name),
-          entityType: 'label',
-          category: 'label',
-          roleRaw: 'Label',
-        });
-      }
+    // 1. 新規同期 or 一覧が空なら最初に一覧を取得して即保存・即表示！
+    if (!resumeOnly || allReleases.length === 0 || allReleases.every((r) => r.isDemo)) {
+      const basicList: CollectionPage['releases'] = [];
+      let page = 1;
+      let totalPages = 1;
 
-      const masterId = detail.master_id && detail.master_id > 0 ? detail.master_id : basic.master_id || null;
-      const primaryImg = detail.images?.find((x) => x.type === 'primary') ?? detail.images?.[0];
-
-      releases.push({
-        releaseId: rid,
-        masterId,
-        title: detail.title || basic.title,
-        releaseYear: detail.year && detail.year > 0 ? detail.year : basic.year > 0 ? basic.year : null,
-        originalYear: null,
-        thumbUrl: detail.thumb || basic.thumb || primaryImg?.uri150 || null,
-        coverUrl: primaryImg?.uri || basic.cover_image || basic.thumb || null,
-        styles: detail.styles ?? basic.styles ?? [],
-        genres: detail.genres ?? basic.genres ?? [],
-        credits,
+      await saveSyncStatus({
+        phase: 'list',
+        running: true,
+        error: null,
+        completed: 0,
+        total: 0,
+        detailsDone: 0,
+        detailsTotal: 0,
+        mastersDone: 0,
+        mastersTotal: 0,
+        currentTitle: 'Page 1…',
       });
-      await sleep(1050);
-    } catch {
-      // 個別失敗時もスキップして続行
-      await sleep(1200);
-    }
-  }
 
-  // マスターのオリジナル発売年取得（重複 master_id は1回のみ）
-  const uniqueMasters = [
-    ...new Set(releases.map((r) => r.masterId).filter((m): m is number => Boolean(m && m > 0))),
-  ];
-  for (let i = 0; i < uniqueMasters.length; i++) {
-    if (shouldStop()) throw new Error('同期を中断しました');
-    const mid = uniqueMasters[i];
-    onProgress({
-      phase: 'masters',
-      completed: i + 1,
-      total: uniqueMasters.length,
-      currentTitle: `Master #${mid}`,
+      while (page <= totalPages) {
+        if ((await loadSyncFlags()).stopRequested) {
+          await saveSyncStatus({ phase: 'paused', running: false });
+          return;
+        }
+        const data = await discogsFetch<CollectionPage>(
+          `/users/${encodeURIComponent(username)}/collection/folders/0/releases?page=${page}&per_page=100&sort=added&sort_order=desc`,
+          token
+        );
+        totalPages = data.pagination.pages;
+        basicList.push(...data.releases);
+        await saveSyncStatus({
+          phase: 'list',
+          running: true,
+          completed: basicList.length,
+          total: data.pagination.items,
+          currentTitle: `Page ${page} / ${totalPages}`,
+        });
+        page++;
+        await sleep(1020);
+      }
+
+      // 既存の取得済み詳細クレジットがあれば引き継ぐ
+      const existingById = new Map(
+        allReleases.filter((r) => !r.isDemo && r.creditsSynced).map((r) => [r.releaseId, r])
+      );
+
+      const seen = new Set<number>();
+      const initialReleases: StoredRelease[] = [];
+      for (const item of basicList) {
+        const b = item.basic_information;
+        if (seen.has(b.id)) continue;
+        seen.add(b.id);
+        const existing = existingById.get(b.id);
+        if (existing) {
+          initialReleases.push(existing);
+          continue;
+        }
+        const credits: StoredCredit[] = [];
+        for (const a of b.artists ?? []) {
+          if (!a.id) continue;
+          credits.push({
+            discogsId: a.id,
+            name: cleanDiscogsName(a.name),
+            entityType: 'person',
+            category: 'primary_artist',
+            roleRaw: 'Artist',
+          });
+        }
+        for (const l of b.labels ?? []) {
+          if (!l.id) continue;
+          credits.push({
+            discogsId: l.id,
+            name: cleanDiscogsName(l.name),
+            entityType: 'label',
+            category: 'label',
+            roleRaw: 'Label',
+          });
+        }
+        initialReleases.push({
+          releaseId: b.id,
+          masterId: b.master_id && b.master_id > 0 ? b.master_id : null,
+          title: b.title,
+          releaseYear: b.year > 0 ? b.year : null,
+          originalYear: b.year > 0 ? b.year : null,
+          thumbUrl: b.thumb || null,
+          coverUrl: b.cover_image || b.thumb || null,
+          styles: b.styles ?? [],
+          genres: b.genres ?? [],
+          credits,
+          creditsSynced: false,
+          masterSynced: false,
+        });
+      }
+
+      await replaceAllReleases(initialReleases);
+      await saveSettings({ isDemo: false, lastSyncedAt: new Date().toISOString() });
+      allReleases = initialReleases;
+      dataVersion += 1;
+
+      await saveSyncStatus({
+        phase: 'details',
+        running: true,
+        dataVersion,
+        detailsDone: allReleases.filter((r) => r.creditsSynced).length,
+        detailsTotal: allReleases.length,
+        completed: allReleases.filter((r) => r.creditsSynced).length,
+        total: allReleases.length,
+        currentTitle: 'Graph ready — enriching credits…',
+      });
+    }
+
+    // 2. バックグラウンド詳細クレジット取得（プロデューサー等）
+    const pendingDetails = allReleases.filter((r) => !r.creditsSynced);
+    let detailsDone = allReleases.length - pendingDetails.length;
+    const detailsTotal = allReleases.length;
+    let batch: StoredRelease[] = [];
+
+    for (let i = 0; i < pendingDetails.length; i++) {
+      if ((await loadSyncFlags()).stopRequested) {
+        if (batch.length > 0) await upsertReleases(batch);
+        await saveSyncStatus({
+          phase: 'paused',
+          running: false,
+          detailsDone,
+          detailsTotal,
+          completed: detailsDone,
+          total: detailsTotal,
+          dataVersion: dataVersion + (batch.length > 0 ? 1 : 0),
+        });
+        return;
+      }
+
+      const rel = pendingDetails[i];
+      try {
+        const detail = await discogsFetch<ReleaseDetail>(`/releases/${rel.releaseId}`, token);
+        const credits: StoredCredit[] = [];
+        for (const a of detail.artists ?? []) {
+          if (!a.id) continue;
+          credits.push({
+            discogsId: a.id,
+            name: cleanDiscogsName(a.name),
+            entityType: 'person',
+            category: 'primary_artist',
+            roleRaw: 'Artist',
+          });
+        }
+        for (const ea of detail.extraartists ?? []) {
+          if (!ea.id || !ea.role) continue;
+          credits.push({
+            discogsId: ea.id,
+            name: cleanDiscogsName(ea.name),
+            entityType: 'person',
+            category: classifyExtraArtistRole(ea.role),
+            roleRaw: ea.role.trim(),
+          });
+        }
+        for (const l of detail.labels ?? []) {
+          if (!l.id) continue;
+          credits.push({
+            discogsId: l.id,
+            name: cleanDiscogsName(l.name),
+            entityType: 'label',
+            category: 'label',
+            roleRaw: 'Label',
+          });
+        }
+        const primaryImg = detail.images?.find((x) => x.type === 'primary') ?? detail.images?.[0];
+        rel.masterId = detail.master_id && detail.master_id > 0 ? detail.master_id : rel.masterId;
+        rel.releaseYear = detail.year && detail.year > 0 ? detail.year : rel.releaseYear;
+        rel.thumbUrl = detail.thumb || primaryImg?.uri150 || rel.thumbUrl;
+        rel.coverUrl = primaryImg?.uri || rel.coverUrl;
+        rel.styles = detail.styles ?? rel.styles;
+        rel.genres = detail.genres ?? rel.genres;
+        if (credits.length > 0) rel.credits = credits;
+        rel.creditsSynced = true;
+      } catch {
+        // 一部失敗でも完了扱いにして先に進める（次回再同期で拾える）
+        rel.creditsSynced = true;
+      }
+
+      detailsDone++;
+      batch.push(rel);
+
+      // 5件ごとに IndexedDB 保存 & 進捗更新（UIを重くせず確実に永続化）
+      if (batch.length >= 5 || i === pendingDetails.length - 1) {
+        await upsertReleases(batch);
+        batch = [];
+        // 15件ごとにグラフ描画を滑らかにリフレッシュ通知
+        if (detailsDone % 15 === 0 || i === pendingDetails.length - 1) {
+          dataVersion += 1;
+        }
+      }
+
+      await saveSyncStatus({
+        phase: 'details',
+        running: true,
+        detailsDone,
+        detailsTotal,
+        completed: detailsDone,
+        total: detailsTotal,
+        currentTitle: rel.title,
+        dataVersion,
+      });
+
+      await sleep(1030);
+    }
+
+    // 3. マスターのオリジナル発売年を重複除外してバックグラウンド補完
+    const masterMap = new Map<number, StoredRelease[]>();
+    for (const r of allReleases) {
+      if (r.masterId && !r.masterSynced) {
+        const list = masterMap.get(r.masterId);
+        if (list) list.push(r);
+        else masterMap.set(r.masterId, [r]);
+      }
+    }
+    const masterIds = [...masterMap.keys()];
+    const mastersTotal = masterIds.length;
+    let mastersDone = 0;
+
+    for (let i = 0; i < masterIds.length; i++) {
+      if ((await loadSyncFlags()).stopRequested) {
+        await saveSyncStatus({
+          phase: 'paused',
+          running: false,
+          mastersDone,
+          mastersTotal,
+          dataVersion,
+        });
+        return;
+      }
+      const mid = masterIds[i];
+      const targets = masterMap.get(mid)!;
+      try {
+        const m = await discogsFetch<{ year?: number }>(`/masters/${mid}`, token);
+        const origYear = m.year && m.year > 0 ? m.year : null;
+        for (const t of targets) {
+          if (origYear) t.originalYear = origYear;
+          t.masterSynced = true;
+        }
+      } catch {
+        for (const t of targets) t.masterSynced = true;
+      }
+      await upsertReleases(targets);
+      mastersDone++;
+      if (mastersDone % 15 === 0 || i === masterIds.length - 1) {
+        dataVersion += 1;
+      }
+      await saveSyncStatus({
+        phase: 'masters',
+        running: true,
+        mastersDone,
+        mastersTotal,
+        completed: mastersDone,
+        total: mastersTotal,
+        currentTitle: `Master #${mid}`,
+        dataVersion,
+      });
+      await sleep(1030);
+    }
+
+    await saveSettings({ lastSyncedAt: new Date().toISOString() });
+    await saveSyncStatus({
+      phase: 'done',
+      running: false,
+      currentTitle: 'Done',
+      dataVersion: dataVersion + 1,
     });
-    try {
-      const m = await discogsFetch<{ year?: number }>(`/masters/${mid}`, token);
-      masterYearCache.set(mid, m.year && m.year > 0 ? m.year : null);
-      await sleep(1050);
-    } catch {
-      masterYearCache.set(mid, null);
-    }
+  } catch (err) {
+    await saveSyncStatus({
+      phase: 'error',
+      running: false,
+      error: err instanceof Error ? err.message : String(err),
+    });
   }
-
-  for (const r of releases) {
-    if (r.masterId && masterYearCache.has(r.masterId)) {
-      r.originalYear = masterYearCache.get(r.masterId) ?? r.releaseYear;
-    } else {
-      r.originalYear = r.releaseYear;
-    }
-  }
-
-  onProgress({ phase: 'done', completed: releases.length, total: releases.length, currentTitle: '同期完了' });
-  return releases;
 }
 
-/** トークンなしですぐ試せるデモデータ（180枚） */
+/** トークンなしですぐ試せるデモデータ（160枚） */
 export function buildDemoReleases(count = 160): StoredRelease[] {
   const artists = [
     { id: 8024, name: 'Janet Jackson' },
@@ -266,6 +438,8 @@ export function buildDemoReleases(count = 160): StoredRelease[] {
       styles: [style],
       genres: [style === 'Hard Bop' ? 'Jazz' : 'Funk / Soul'],
       credits,
+      creditsSynced: true,
+      masterSynced: true,
       isDemo: true,
     });
   }

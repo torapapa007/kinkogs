@@ -1,16 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Maximize2, Settings, Sparkles, Disc3, Pause, Play } from 'lucide-react';
 import {
+  DEFAULT_SYNC_STATUS,
   getAllReleases,
   loadSettings,
+  loadSyncStatus,
   replaceAllReleases,
   saveSettings,
+  saveSyncStatus,
+  type BackgroundSyncStatus,
   type ExtensionSettings,
   type FontPreset,
   type StoredRelease,
   type ThemeMode,
 } from './storage';
-import { buildDemoReleases, syncCollectionFromDiscogs, type SyncProgress } from './discogs';
+import { buildDemoReleases } from './discogs';
 import { buildExtGraph, matchActiveDiscogsTab, type DiscogsTabMatch } from './graph';
 import { GraphView } from './components/GraphView';
 import { getMessages } from './i18n';
@@ -29,15 +33,14 @@ export function SidePanelApp() {
   const [showSettings, setShowSettings] = useState(false);
   const [username, setUsername] = useState('');
   const [token, setToken] = useState('');
-  const [syncing, setSyncing] = useState(false);
-  const [syncProgress, setSyncProgress] = useState<SyncProgress | null>(null);
+  const [syncStatus, setSyncStatus] = useState<BackgroundSyncStatus>(DEFAULT_SYNC_STATUS);
   const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<{ url: string; title: string }>({ url: '', title: '' });
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [systemLight, setSystemLight] = useState(
     () => window.matchMedia?.('(prefers-color-scheme: light)').matches ?? false
   );
-  const stopFlagRef = useRef(false);
+  const lastDataVersionRef = useRef(0);
 
   const resolvedTheme: 'dark' | 'light' =
     (settings?.themeMode ?? 'system') === 'system'
@@ -60,10 +63,12 @@ export function SidePanelApp() {
   }, [resolvedTheme, settings?.fontPreset]);
 
   const reloadData = useCallback(async () => {
-    const [cfg, rels] = await Promise.all([loadSettings(), getAllReleases()]);
+    const [cfg, rels, st] = await Promise.all([loadSettings(), getAllReleases(), loadSyncStatus()]);
     setSettings(cfg);
     setUsername(cfg.username);
     setReleases(rels);
+    setSyncStatus(st);
+    lastDataVersionRef.current = st.dataVersion;
     if (rels.length === 0) setShowSettings(true);
   }, []);
 
@@ -87,9 +92,29 @@ export function SidePanelApp() {
     };
     chrome.tabs.onActivated.addListener(onActivated);
     chrome.tabs.onUpdated.addListener(onUpdated);
+
+    const onStorageChange = (
+      changes: Record<string, { newValue?: unknown }>,
+      areaName: string
+    ) => {
+      if (areaName !== 'local' || !changes.kinkogsSyncStatus?.newValue) return;
+      const next = changes.kinkogsSyncStatus.newValue as BackgroundSyncStatus;
+      setSyncStatus(next);
+      if (next.dataVersion > lastDataVersionRef.current) {
+        const wasZero = lastDataVersionRef.current === 0;
+        lastDataVersionRef.current = next.dataVersion;
+        void getAllReleases().then((rels) => {
+          setReleases(rels);
+          if (wasZero && rels.length > 0) setShowSettings(false);
+        });
+      }
+    };
+    chrome.storage.onChanged.addListener(onStorageChange);
+
     return () => {
       chrome.tabs.onActivated.removeListener(onActivated);
       chrome.tabs.onUpdated.removeListener(onUpdated);
+      chrome.storage.onChanged.removeListener(onStorageChange);
     };
   }, [reloadData, readCurrentTab]);
 
@@ -114,14 +139,16 @@ export function SidePanelApp() {
 
   const handleLoadDemo = async () => {
     setError(null);
+    await chrome.runtime.sendMessage({ type: 'PAUSE_BG_SYNC' });
     const demo = buildDemoReleases(160);
     await replaceAllReleases(demo);
     await saveSettings({ isDemo: true, lastSyncedAt: new Date().toISOString() });
+    await saveSyncStatus({ phase: 'idle', running: false, completed: 0, total: 0, detailsDone: 0, detailsTotal: 0, mastersDone: 0, mastersTotal: 0, error: null });
     await reloadData();
     setShowSettings(false);
   };
 
-  const handleSync = async () => {
+  const handleSync = async (resumeOnly = false) => {
     setError(null);
     const u = username.trim();
     const tkn = token.trim() || settings?.token || '';
@@ -129,27 +156,20 @@ export function SidePanelApp() {
       setError(t.missingCreds);
       return;
     }
-    stopFlagRef.current = false;
-    setSyncing(true);
-    try {
-      await saveSettings({ username: u, token: tkn });
-      const fetched = await syncCollectionFromDiscogs(
-        u,
-        tkn,
-        (p) => setSyncProgress(p),
-        () => stopFlagRef.current
-      );
-      await replaceAllReleases(fetched);
-      await saveSettings({ isDemo: false, lastSyncedAt: new Date().toISOString() });
-      await reloadData();
-      setToken('');
-      setShowSettings(false);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSyncing(false);
-    }
+    await saveSettings({ username: u, token: tkn });
+    if (token.trim()) setToken('');
+    await chrome.runtime.sendMessage({ type: 'START_BG_SYNC', resumeOnly });
   };
+
+  const handlePause = async () => {
+    await chrome.runtime.sendMessage({ type: 'PAUSE_BG_SYNC' });
+  };
+
+  const syncing = syncStatus.running;
+  const hasPausedPending =
+    !syncing &&
+    (syncStatus.phase === 'paused' ||
+      (releases.length > 0 && !settings?.isDemo && releases.some((r) => !r.creditsSynced)));
 
   const updateTheme = async (mode: ThemeMode) => {
     const next = await saveSettings({ themeMode: mode });
@@ -184,6 +204,46 @@ export function SidePanelApp() {
         <Maximize2 size={16} />
         {t.openFullscreen}
       </button>
+
+      {/* バックグラウンド同期の非ブロッキング進捗ピル（グラフを見ながら継続！） */}
+      {(syncing || hasPausedPending) && (
+        <section className="sp-card" style={{ padding: '9px 11px', gap: 6 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+            <span style={{ fontSize: 11.5, fontWeight: 700, color: syncing ? '#38bdf8' : '#fbbf24' }}>
+              {syncStatus.phase === 'list'
+                ? t.phaseList
+                : syncStatus.phase === 'masters'
+                  ? t.bgMasters
+                  : syncing
+                    ? t.bgCredits
+                    : t.bgPaused}
+              {syncStatus.total > 0 && ` (${syncStatus.completed}/${syncStatus.total})`}
+            </span>
+            {syncing ? (
+              <button className="btn btn-sm" onClick={() => void handlePause()}>
+                <Pause size={11} /> {t.stop}
+              </button>
+            ) : (
+              <button className="btn btn-sm" onClick={() => void handleSync(true)}>
+                <Play size={11} /> {t.resume}
+              </button>
+            )}
+          </div>
+          {syncStatus.total > 0 && (
+            <div className="progress-track">
+              <div
+                className="progress-fill"
+                style={{ width: `${Math.min(100, Math.round((syncStatus.completed / Math.max(1, syncStatus.total)) * 100))}%` }}
+              />
+            </div>
+          )}
+          {syncStatus.currentTitle && syncing && (
+            <div style={{ fontSize: 10.5, color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {syncStatus.currentTitle}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* 同期・設定カード */}
       {showSettings && (
@@ -230,32 +290,15 @@ export function SidePanelApp() {
           />
 
           {error && <div style={{ color: '#fda4af', fontSize: 12 }}>{error}</div>}
-
-          {syncing && syncProgress && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-              <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
-                {syncProgress.phase === 'list' ? t.phaseList : syncProgress.phase === 'details' ? t.phaseDetails : t.phaseMasters}:{' '}
-                {syncProgress.completed} / {syncProgress.total || '?'}
-              </div>
-              <div className="progress-track">
-                <div
-                  className="progress-fill"
-                  style={{ width: `${Math.min(100, Math.round((syncProgress.completed / Math.max(1, syncProgress.total)) * 100))}%` }}
-                />
-              </div>
-              <div style={{ fontSize: 11, color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                {syncProgress.currentTitle}
-              </div>
-            </div>
-          )}
+          {syncStatus.error && <div style={{ color: '#fda4af', fontSize: 12 }}>{syncStatus.error}</div>}
 
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
             {syncing ? (
-              <button className="btn btn-sm" onClick={() => { stopFlagRef.current = true; }}>
+              <button className="btn btn-sm" onClick={() => void handlePause()}>
                 <Pause size={13} /> {t.stop}
               </button>
             ) : (
-              <button className="btn btn-primary btn-sm" onClick={() => void handleSync()}>
+              <button className="btn btn-primary btn-sm" onClick={() => void handleSync(false)}>
                 <Play size={13} /> {t.syncCollection}
               </button>
             )}
