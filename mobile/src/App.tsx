@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Copy, Check, ExternalLink, Palette, Pause, Play, Search, SlidersHorizontal, Sparkles, Trash2, X, Disc3 } from 'lucide-react';
+import { ArrowLeft, Copy, Check, Download, ExternalLink, Palette, Pause, Play, Search, SlidersHorizontal, Sparkles, Trash2, Upload, X, Disc3 } from 'lucide-react';
 import {
   DEFAULT_PALETTE_ID,
   PALETTE_ELEMENT_KEYS,
@@ -22,6 +22,7 @@ import { buildDemoReleases, runMobileProgressiveSync, type SyncProgress } from '
 import { buildMobileGraph, type MobNode, type MobNodeType } from './graph';
 import { getMobileMessages } from './i18n';
 import { getMobileRecommendations, type MobileRecResult } from './recommender';
+import { exportKinkogsBackup, importKinkogsBackup } from './backup';
 import { GraphView } from './GraphView';
 
 const FONT_CONFIG: Record<FontPreset, { uiScale: number; labelSize: number; labelWeight: string; key: 'fontNormal' | 'fontLarge' | 'fontXLarge' | 'fontXXLarge' }> = {
@@ -41,7 +42,40 @@ export function App() {
   const [progress, setProgress] = useState<SyncProgress>({ phase: 'idle', completed: 0, total: 0, currentTitle: '' });
   const [error, setError] = useState<string | null>(null);
   const [copiedUrl, setCopiedUrl] = useState(false);
+  const [includeTokenBackup, setIncludeTokenBackup] = useState(false);
+  const [backupStatus, setBackupStatus] = useState<string | null>(null);
   const [splash, setSplash] = useState<'show' | 'fading' | 'hidden'>('show');
+
+  const handleExportBackup = async () => {
+    setBackupStatus(null);
+    setError(null);
+    try {
+      const res = await exportKinkogsBackup(includeTokenBackup);
+      if (res.saved) {
+        setBackupStatus(`${res.count} ${t.exportDone}`);
+      }
+    } catch (err) {
+      setError(`${t.backupError}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  const handleImportBackup = async () => {
+    setBackupStatus(null);
+    setError(null);
+    try {
+      const res = await importKinkogsBackup();
+      if (res.restored && res.releases && res.settings) {
+        setReleases(res.releases);
+        setSettings(res.settings);
+        setUsername(res.settings.username);
+        setLivePaletteColors({ ...resolveActivePalette(res.settings.activePaletteId, res.settings.customPalettes).colors });
+        setBackupStatus(`${res.count} ${t.importDone}`);
+        if (res.releases.length > 0) setView('graph');
+      }
+    } catch (err) {
+      setError(`${t.backupError}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
 
   const handleCopyTokenUrl = async () => {
     const url = 'https://www.discogs.com/settings/developers';
@@ -398,6 +432,10 @@ export function App() {
             <button className="btn" onClick={() => void handleDemo()}>
               <Sparkles size={15} color="#fde047" /> {t.loadDemo}
             </button>
+            <button className="btn btn-sm" onClick={() => void handleImportBackup()}>
+              <Upload size={14} /> {t.importBackup}
+            </button>
+            {backupStatus && <div style={{ color: '#34d399', fontSize: 12.5 }}>{backupStatus}</div>}
             {releases.length > 0 && (
               <button className="btn btn-sm" onClick={() => setView('graph')}>Back to Graph</button>
             )}
@@ -608,6 +646,22 @@ export function App() {
               </div>
             </div>
           )}
+          <div style={{ padding: 10, borderRadius: 10, background: 'var(--bg-input)', border: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 7 }}>
+            <p className="section-h" style={{ margin: 0 }}>{t.backupTitle}</p>
+            <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, fontSize: 11.5, color: 'var(--text-secondary)' }}>
+              <span>{t.includeTokenLabel}</span>
+              <input type="checkbox" checked={includeTokenBackup} onChange={() => setIncludeTokenBackup((v) => !v)} />
+            </label>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+              <button className="btn btn-sm" onClick={() => void handleExportBackup()}>
+                <Download size={13} /> {t.exportBackup}
+              </button>
+              <button className="btn btn-sm" onClick={() => void handleImportBackup()}>
+                <Upload size={13} /> {t.importBackup}
+              </button>
+            </div>
+            {backupStatus && <div style={{ fontSize: 11.5, color: '#34d399' }}>{backupStatus}</div>}
+          </div>
           <button className="btn" onClick={() => { setFilterOpen(false); setView('setup'); }}>{t.settings}</button>
         </div>
       )}
