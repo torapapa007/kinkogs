@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Maximize2, Settings, Sparkles, Disc3, Pause, Play } from 'lucide-react';
+import { Check, Download, ExternalLink, Maximize2, Palette, Settings, Sparkles, Disc3, Pause, Play, Trash2, Upload, X } from 'lucide-react';
+import {
+  DEFAULT_PALETTE_ID,
+  PALETTE_ELEMENT_KEYS,
+  PRESET_COLOR_PALETTES,
+  resolveActivePalette,
+  type ElementColorPalette,
+  type NamedColorPalette,
+} from '@discogs-graph/shared';
 import {
   DEFAULT_SYNC_STATUS,
   getAllReleases,
@@ -16,6 +24,8 @@ import {
 } from './storage';
 import { buildDemoReleases } from './discogs';
 import { buildExtGraph, matchActiveDiscogsTab, type DiscogsTabMatch } from './graph';
+import { getExtRecommendations, type ExtRecResult } from './recommender';
+import { exportExtBackup, importExtBackup } from './backup';
 import { GraphView } from './components/GraphView';
 import { getMessages } from './i18n';
 
@@ -37,6 +47,17 @@ export function SidePanelApp() {
   const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<{ url: string; title: string }>({ url: '', title: '' });
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [paletteEditorOpen, setPaletteEditorOpen] = useState(false);
+  const [customPaletteName, setCustomPaletteName] = useState('');
+  const [livePaletteColors, setLivePaletteColors] = useState<ElementColorPalette>(
+    () => resolveActivePalette(DEFAULT_PALETTE_ID, []).colors
+  );
+  const [includeTokenBackup, setIncludeTokenBackup] = useState(false);
+  const [backupStatus, setBackupStatus] = useState<string | null>(null);
+  const [recOpen, setRecOpen] = useState(false);
+  const [recLoading, setRecLoading] = useState(false);
+  const [recResult, setRecResult] = useState<ExtRecResult | null>(null);
+  const isJaUi = typeof navigator !== 'undefined' && (navigator.language || '').toLowerCase().startsWith('ja');
   const [systemLight, setSystemLight] = useState(
     () => window.matchMedia?.('(prefers-color-scheme: light)').matches ?? false
   );
@@ -101,6 +122,7 @@ export function SidePanelApp() {
     setUsername(cfg.username);
     setReleases(rels);
     setSyncStatus(st);
+    setLivePaletteColors({ ...resolveActivePalette(cfg.activePaletteId, cfg.customPalettes).colors });
     lastDataVersionRef.current = st.dataVersion;
     if (rels.length === 0) setShowSettings(true);
   }, []);
@@ -130,7 +152,13 @@ export function SidePanelApp() {
       changes: Record<string, { newValue?: unknown }>,
       areaName: string
     ) => {
-      if (areaName !== 'local' || !changes.kinkogsSyncStatus?.newValue) return;
+      if (areaName !== 'local') return;
+      if (changes.kinkogsSettings?.newValue) {
+        const nextCfg = changes.kinkogsSettings.newValue as ExtensionSettings;
+        setSettings(nextCfg);
+        setLivePaletteColors({ ...resolveActivePalette(nextCfg.activePaletteId, nextCfg.customPalettes).colors });
+      }
+      if (!changes.kinkogsSyncStatus?.newValue) return;
       const next = changes.kinkogsSyncStatus.newValue as BackgroundSyncStatus;
       setSyncStatus(next);
       if (next.dataVersion > lastDataVersionRef.current) {
@@ -212,6 +240,87 @@ export function SidePanelApp() {
   const updateFont = async (fp: FontPreset) => {
     const next = await saveSettings({ fontPreset: fp });
     setSettings(next);
+  };
+
+  const activePaletteId = settings?.activePaletteId ?? DEFAULT_PALETTE_ID;
+  const customPalettes = settings?.customPalettes ?? [];
+
+  const handleSelectPalette = async (id: string) => {
+    const resolved = resolveActivePalette(id, customPalettes);
+    setLivePaletteColors({ ...resolved.colors });
+    setSettings(await saveSettings({ activePaletteId: resolved.id }));
+  };
+
+  const handleSaveCustomPalette = async (name: string) => {
+    const existing = customPalettes.find((p) => p.name.toLowerCase() === name.toLowerCase());
+    let nextCustoms: NamedColorPalette[];
+    let nextId: string;
+    if (existing) {
+      nextCustoms = customPalettes.map((p) =>
+        p.id === existing.id ? { ...p, name, colors: { ...livePaletteColors } } : p
+      );
+      nextId = existing.id;
+    } else {
+      nextId = `custom:${Date.now()}`;
+      nextCustoms = [...customPalettes, { id: nextId, name, colors: { ...livePaletteColors }, isCustom: true }];
+    }
+    setSettings(await saveSettings({ activePaletteId: nextId, customPalettes: nextCustoms }));
+    setCustomPaletteName('');
+  };
+
+  const handleDeleteCustomPalette = async (id: string) => {
+    const nextCustoms = customPalettes.filter((p) => p.id !== id);
+    const nextId = activePaletteId === id ? DEFAULT_PALETTE_ID : activePaletteId;
+    if (activePaletteId === id) {
+      setLivePaletteColors({ ...resolveActivePalette(DEFAULT_PALETTE_ID, nextCustoms).colors });
+    }
+    setSettings(await saveSettings({ activePaletteId: nextId, customPalettes: nextCustoms }));
+  };
+
+  const handleExportBackup = async () => {
+    setBackupStatus(null);
+    setError(null);
+    try {
+      const res = await exportExtBackup(includeTokenBackup);
+      setBackupStatus(`${res.count} ${t.exportDone}`);
+    } catch (err) {
+      setError(`${t.backupError}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  const handleImportBackup = async () => {
+    setBackupStatus(null);
+    setError(null);
+    try {
+      const res = await importExtBackup();
+      if (res.restored && res.releases && res.settings) {
+        setReleases(res.releases);
+        setSettings(res.settings);
+        setUsername(res.settings.username);
+        setLivePaletteColors({ ...resolveActivePalette(res.settings.activePaletteId, res.settings.customPalettes).colors });
+        setBackupStatus(`${res.count} ${t.importDone}`);
+        if (res.releases.length > 0) setShowSettings(false);
+      }
+    } catch (err) {
+      setError(`${t.backupError}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  const handleRecommend = async () => {
+    setRecOpen(true);
+    setRecLoading(true);
+    try {
+      const anchor = selectedNodeId ? graph.nodes.find((n) => n.id === selectedNodeId) ?? null : null;
+      const res = await getExtRecommendations({
+        releases,
+        anchorNode: anchor,
+        token: settings?.token ?? '',
+        isDemo: Boolean(settings?.isDemo),
+      });
+      setRecResult(res);
+    } finally {
+      setRecLoading(false);
+    }
   };
 
   const fpCfg = FONT_CONFIG[settings?.fontPreset ?? 'large'];
@@ -307,6 +416,82 @@ export function SidePanelApp() {
             ))}
           </div>
 
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 6 }}>
+            <p className="section-h" style={{ margin: 0, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+              <Palette size={12} /> {t.colorSet}
+            </p>
+            <button className="btn btn-sm" style={{ padding: '2px 7px', fontSize: 11 }} onClick={() => setPaletteEditorOpen((v) => !v)}>
+              {paletteEditorOpen ? t.closeEditor : t.customEdit}
+            </button>
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+            {[...PRESET_COLOR_PALETTES, ...customPalettes].map((pal) => (
+              <div key={pal.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+                <button
+                  className={`axis-chip ${activePaletteId === pal.id ? 'active' : ''}`}
+                  style={{ gap: 4, fontSize: 11.5 }}
+                  onClick={() => void handleSelectPalette(pal.id)}
+                >
+                  <span style={{ display: 'inline-flex', gap: 2 }}>
+                    <span className="dot" style={{ background: pal.colors.artist, width: 6, height: 6 }} />
+                    <span className="dot" style={{ background: pal.colors.producer, width: 6, height: 6 }} />
+                    <span className="dot" style={{ background: pal.colors.decade, width: 6, height: 6 }} />
+                  </span>
+                  <span>{pal.name}</span>
+                </button>
+                {pal.isCustom && (
+                  <button className="btn btn-sm" style={{ padding: 3 }} onClick={() => void handleDeleteCustomPalette(pal.id)} aria-label={`Delete ${pal.name}`}>
+                    <Trash2 size={11} />
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+          {paletteEditorOpen && (
+            <div style={{ padding: 8, borderRadius: 9, background: 'var(--bg-input)', border: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 5 }}>
+                {PALETTE_ELEMENT_KEYS.filter((el) => el.key !== 'recommendation').map((el) => (
+                  <label key={el.key} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 11, color: 'var(--text-secondary)' }}>
+                    <span>{isJaUi ? el.labelJa : el.labelEn}</span>
+                    <input
+                      type="color"
+                      value={livePaletteColors[el.key]}
+                      onChange={(e) => setLivePaletteColors((prev) => ({ ...prev, [el.key]: e.target.value }))}
+                      style={{ width: 24, height: 20, padding: 0, border: '1px solid var(--border)', borderRadius: 4, background: 'transparent' }}
+                    />
+                  </label>
+                ))}
+              </div>
+              <div style={{ display: 'flex', gap: 5 }}>
+                <input
+                  className="text-input"
+                  style={{ padding: '5px 8px', fontSize: 11.5 }}
+                  placeholder={t.customNamePlaceholder}
+                  value={customPaletteName}
+                  onChange={(e) => setCustomPaletteName(e.target.value)}
+                />
+                <button className="btn btn-sm" disabled={!customPaletteName.trim()} onClick={() => void handleSaveCustomPalette(customPaletteName.trim())}>
+                  <Check size={12} /> {t.savePalette}
+                </button>
+              </div>
+            </div>
+          )}
+
+          <p className="section-h" style={{ marginTop: 6 }}>{t.backupTitle}</p>
+          <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11, color: 'var(--text-secondary)' }}>
+            <span>{t.includeTokenLabel}</span>
+            <input type="checkbox" checked={includeTokenBackup} onChange={() => setIncludeTokenBackup((v) => !v)} />
+          </label>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 5 }}>
+            <button className="btn btn-sm" disabled={releases.length === 0} onClick={() => void handleExportBackup()}>
+              <Download size={12} /> {t.exportBackup}
+            </button>
+            <button className="btn btn-sm" onClick={() => void handleImportBackup()}>
+              <Upload size={12} /> {t.importBackup}
+            </button>
+          </div>
+          {backupStatus && <div style={{ color: '#34d399', fontSize: 11.5 }}>{backupStatus}</div>}
+
           <p className="section-h" style={{ marginTop: 6 }}>{t.discogsSyncTitle}</p>
           <input
             className="text-input"
@@ -356,6 +541,7 @@ export function SidePanelApp() {
                 labelSize={Math.min(16, fpCfg.labelSize)}
                 labelWeight={fpCfg.labelWeight}
                 resolvedTheme={resolvedTheme}
+                palette={livePaletteColors}
                 onSelectNode={setSelectedNodeId}
               />
             </div>
@@ -386,6 +572,42 @@ export function SidePanelApp() {
               </div>
             </div>
           </div>
+
+          {/* おすすめ 3 枚 */}
+          <button className="btn btn-sm" onClick={() => void handleRecommend()}>
+            <Sparkles size={13} color="#fde047" /> {t.recommend}
+          </button>
+          {recOpen && (
+            <section className="sp-card" style={{ gap: 7 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <strong style={{ fontSize: 13 }}>{t.recTitle}</strong>
+                <button className="btn btn-sm" onClick={() => setRecOpen(false)} aria-label={t.close}><X size={13} /></button>
+              </div>
+              {recResult?.isOfflineOrDemo && (
+                <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>{t.recOfflineHint}</div>
+              )}
+              {recLoading ? (
+                <div style={{ fontSize: 12, color: 'var(--text-secondary)', padding: '6px 0' }}>{t.recLoading}</div>
+              ) : (
+                (recResult?.items ?? []).map((item) => (
+                  <a
+                    key={item.id}
+                    href={item.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="hub-chip"
+                    style={{ textDecoration: 'none', color: 'inherit', alignItems: 'center', gap: 7 }}
+                  >
+                    <div style={{ flex: 1, minWidth: 0, textAlign: 'left' }}>
+                      <div style={{ fontSize: 12, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.title}</div>
+                      <div style={{ fontSize: 10.5, color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.artist}{item.year ? ` (${item.year})` : ''}</div>
+                    </div>
+                    <ExternalLink size={12} color="var(--text-muted)" />
+                  </a>
+                ))
+              )}
+            </section>
+          )}
 
           {/* 現在開いている Discogs タブ照合結果 */}
           <section className="sp-card">

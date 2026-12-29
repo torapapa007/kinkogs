@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Kinkogs - Link Graph for Discogs",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Explore your Discogs collection as a dynamic link graph in Side Panel or fullscreen. Unofficial tool.",
   "permissions": [
     "sidePanel",

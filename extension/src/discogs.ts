@@ -16,7 +16,7 @@ import {
 const API_BASE = 'https://api.discogs.com';
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-async function discogsFetch<T>(path: string, token: string): Promise<T> {
+export async function discogsFetch<T>(path: string, token: string): Promise<T> {
   const url = `${API_BASE}${path}`;
   for (let attempt = 0; attempt < 4; attempt++) {
     const res = await fetch(url, {
